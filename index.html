@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 异世界 · 同步暗牌战术对战 MVP v0.1</title>
+  <title>AI 异世界 · 同步暗牌战术对战 MVP v0.2</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -13,8 +13,8 @@
       <div class="brand">
         <div class="brand-emblem" aria-hidden="true">⚔</div>
         <div class="brand-text">
-          <h1>AI 异世界 <span class="badge-version">MVP v0.1</span></h1>
-          <p class="brand-sub">同步暗选 · 移速结算 · 多轮攻速博弈原型</p>
+          <h1>AI 异世界 <span class="badge-version">MVP v0.2</span></h1>
+          <p class="brand-sub">人类 vs 哥布林 · 同步暗牌 · 多轮攻速与跨回合结算</p>
         </div>
       </div>
 
@@ -38,8 +38,8 @@
       </div>
 
       <div class="top-actions">
-        <button class="btn btn-ghost btn-sm" id="btnToggleSettings" title="调整 MVP 边界规则参数">⚙ 规则参数</button>
-        <button class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看 v0.1 机制速查">📖 规则速查</button>
+        <button class="btn btn-ghost btn-sm" id="btnToggleSettings" title="调整边界规则参数">⚙ 规则参数</button>
+        <button class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 6 角色与机制速查">📖 规则速查</button>
         <button class="btn btn-outline btn-sm" id="btnRestartDraft">↺ 重选阵容</button>
       </div>
     </header>
@@ -64,8 +64,8 @@
         <div class="draft-panel" id="draftPanel">
           <div class="draft-header">
             <div>
-              <h2>⚔ 战前编队 · 选择出战角色</h2>
-              <p>基于《基础设定 v0.1》构建。选择双方阵营角色与对战模式，立即体验同步暗牌与攻速轮次博弈。</p>
+              <h2>⚔ 战前编队 · 选择出战角色（全 6 角色 · 双阵营）</h2>
+              <p>已完整收录人类阵营（剑士/盾卫/魔法学徒）与哥布林阵营（哥布林/座狼/食人魔）全套技能与跨回合机制。</p>
             </div>
             <div class="mode-switch" role="group" aria-label="对战模式">
               <button class="mode-btn active" data-mode="pve">🤖 人机对战 (PvE)</button>
@@ -75,10 +75,10 @@
 
           <div class="preset-bar">
             <span class="preset-label">快速预设：</span>
-            <button class="chip-btn" data-preset="classic">经典 2v2（剑士+盾卫）</button>
-            <button class="chip-btn" data-preset="duel">极速 1v1（剑士对决）</button>
-            <button class="chip-btn" data-preset="spear_shield">矛与盾（双剑 vs 双盾）</button>
-            <button class="chip-btn" data-preset="squad3">3v3 团战（9费大战）</button>
+            <button class="chip-btn" data-preset="faction_war">⚔ 人类 vs 哥布林（全机制体验）</button>
+            <button class="chip-btn" data-preset="wolf_raid">🐺 狼骑突袭 vs 人类法盾</button>
+            <button class="chip-btn" data-preset="ogre_boss">👹 食人魔领主战</button>
+            <button class="chip-btn" data-preset="classic">🛡️ 经典 2v2（剑士+盾卫）</button>
           </div>
 
           <div class="draft-grid">
@@ -86,7 +86,7 @@
             <div class="draft-side blue">
               <div class="side-head">
                 <h3>🔵 蓝方阵营（玩家一）</h3>
-                <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">9</span></span>
+                <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">12</span></span>
               </div>
               <div class="roster-pool" id="bluePool"></div>
               <div class="selected-list-wrap">
@@ -99,7 +99,7 @@
             <div class="draft-side red">
               <div class="side-head">
                 <h3>🔴 红方阵营（<span id="redSideRole">AI 对手</span>）</h3>
-                <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">9</span></span>
+                <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">12</span></span>
               </div>
               <div class="roster-pool" id="redPool"></div>
               <div class="selected-list-wrap">
@@ -117,10 +117,16 @@
 
         <!-- 2. 战斗舞台 -->
         <div class="battle-stage hidden" id="battleStage">
-          <!-- 顶部横幅提示（选目标 / 开牌播报 / 胜负结算） -->
+          <!-- 顶部横幅提示 -->
           <div class="battle-banner" id="battleBanner">
             <span class="banner-icon">✦</span>
             <span class="banner-text" id="bannerText">请为蓝方所有可行动角色暗选本轮指令。</span>
+          </div>
+
+          <!-- 待触发延迟效果条（例如下回合小闪电预警） -->
+          <div class="delayed-bar hidden" id="delayedBar">
+            <span class="delayed-label">⚡ 下回合初待触发</span>
+            <div class="delayed-list" id="delayedList"></div>
           </div>
 
           <!-- 双方战场对阵区 -->
@@ -160,6 +166,7 @@
                 <div class="brief-title">点击左侧己方角色进行指令编排</div>
                 <div class="brief-sub">同阵营彼此知晓行动；敌方行动将在双方锁定后同步揭晓。</div>
               </div>
+              <div class="mount-actor-tabs hidden" id="mountActorTabs"></div>
               <div class="skill-deck" id="skillDeck"></div>
             </div>
 
@@ -188,11 +195,43 @@
         </div>
         <div class="log-list" id="logList">
           <div class="log-item system">
-            欢迎来到《AI 异世界》MVP 原型！所有伤害结算都会完整展示算式，方便你直接核对规则。
+            欢迎来到《AI 异世界》MVP v0.2！已支持全部 6 名角色、双阵营及延迟/概率/骑乘/吞食机制，所有结算公式全程透明。
           </div>
         </div>
       </aside>
     </main>
+
+    <!-- 第一回合座狼骑乘选择弹窗 -->
+    <div class="modal-backdrop hidden" id="mountModal">
+      <div class="modal-card choice-card">
+        <div class="modal-header">
+          <h3 id="mountModalTitle">🐺 被动「骑乘」· 选择合体哥布林</h3>
+        </div>
+        <p class="modal-sub" id="mountModalDesc">
+          座狼可在第一回合选择一名己方「哥布林」骑乘合体：移速取座狼，哥布林攻速降为 2 且无法使用「躲闪」，每轮座狼与哥布林可各自行动一次；所有伤害与负面效果由座狼承担，座狼阵亡后哥布林独立作战。
+        </p>
+        <div class="choice-list" id="mountChoiceList"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btnSkipMount">本局不骑乘（独立作战）</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 回合末食人魔吞食选择弹窗 -->
+    <div class="modal-backdrop hidden" id="devourModal">
+      <div class="modal-card choice-card">
+        <div class="modal-header">
+          <h3 id="devourModalTitle">🍖 食人魔被动「吞食」</h3>
+        </div>
+        <p class="modal-sub" id="devourModalDesc">
+          本回合有角色阵亡！选择至多 1 名阵亡角色吞食，获得其 50% 生命上限（单次上限为食人魔初始生命上限的 20%，即 +10），当前生命同步提升。
+        </p>
+        <div class="choice-list" id="devourChoiceList"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="btnSkipDevour">放弃本回合吞食</button>
+        </div>
+      </div>
+    </div>
 
     <!-- PvP 隐私遮罩（双人同屏暗牌交接） -->
     <div class="modal-backdrop hidden" id="pvpCurtain">
@@ -218,40 +257,40 @@
       </div>
     </div>
 
-    <!-- 规则参数抽屉弹窗（处理 v0.1 原稿中待明确的边界选项） -->
+    <!-- 规则参数抽屉弹窗 -->
     <div class="modal-backdrop hidden" id="settingsModal">
       <div class="modal-card settings-card">
         <div class="modal-header">
-          <h3>⚙ MVP 边界规则参数（用于测试原稿未明确项）</h3>
+          <h3>⚙ 边界规则参数（用于测试设定中的待明确项）</h3>
           <button class="icon-close" data-close="settingsModal">✕</button>
         </div>
         <div class="settings-body">
           <div class="setting-row">
             <div>
-              <div class="setting-name">小数伤害取整方式（如嘲讽 50% × 3 = 1.5）</div>
-              <div class="setting-desc">影响盾卫「嘲讽」面对「坚韧 -1」时的实际穿透伤害。</div>
+              <div class="setting-name">小数伤害取整方式（如嘲讽 50%×3=1.5、嗜血 150%×3=4.5）</div>
+              <div class="setting-desc">决定百分比倍率产生小数时的结算数值。</div>
             </div>
             <select id="optRounding">
-              <option value="ceil">向上取整（1.5 → 2）</option>
-              <option value="floor">向下取整（1.5 → 1）</option>
-              <option value="exact">保留小数（1.5）</option>
+              <option value="ceil">向上取整（1.5→2, 4.5→5）</option>
+              <option value="floor">向下取整（1.5→1, 4.5→4）</option>
+              <option value="exact">保留一位小数（1.5 / 4.5）</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">同移速先手打破规则</div>
-              <div class="setting-desc">v0.1 未定义移速相等时谁先行动。</div>
+              <div class="setting-desc">移速相等时的先后手裁定方式。</div>
             </div>
             <select id="optTieBreaker">
-              <option value="alternate">每轮交替先手（默认，最公平）</option>
+              <option value="alternate">每轮交替先手（默认）</option>
               <option value="blue">始终蓝方优先</option>
               <option value="random">每轮随机掷骰</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">盾卫「嘲讽」每回合使用上限</div>
-              <div class="setting-desc">v0.1 漏写了嘲讽的攻速消耗与回合上限（默认 1 攻速）。</div>
+              <div class="setting-name">盾卫「嘲讽」与座狼「冲锋」回合次数上限</div>
+              <div class="setting-desc">原稿未注明此二技能的每回合使用上限。</div>
             </div>
             <select id="optTauntLimit">
               <option value="1">每回合限 1 次（推荐）</option>
@@ -261,7 +300,7 @@
           <div class="setting-row">
             <div>
               <div class="setting-name">剑士被动「训练」生效范围</div>
-              <div class="setting-desc">原稿写“人类士兵基础攻击+1”，可切换测试仅自身或全体人类。</div>
+              <div class="setting-desc">测试“人类士兵”仅指剑士自身，或全体人类单位。</div>
             </div>
             <select id="optTrainingScope">
               <option value="self">仅剑士自身每回合 +1</option>
@@ -270,13 +309,24 @@
           </div>
           <div class="setting-row">
             <div>
+              <div class="setting-name">骑乘合体行动先后顺序</div>
+              <div class="setting-desc">座狼与骑手哥布林同轮出手时谁先打（影响嗜血 250% 触发）。</div>
+            </div>
+            <select id="optMountOrder">
+              <option value="wolf_first">座狼先出手 → 哥布林后出手</option>
+              <option value="goblin_first">哥布林先破血线 → 座狼后接嗜血</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
               <div class="setting-name">单方编队费用上限</div>
               <div class="setting-desc">调整每方可选角色总费用上限。</div>
             </div>
             <select id="optMaxCost">
-              <option value="6">6 费（最多 2 人）</option>
-              <option value="9" selected>9 费（最多 3 人）</option>
-              <option value="12">12 费（最多 4 人）</option>
+              <option value="9">9 费</option>
+              <option value="12" selected>12 费（推荐）</option>
+              <option value="15">15 费</option>
+              <option value="18">18 费</option>
             </select>
           </div>
         </div>
@@ -291,17 +341,18 @@
     <div class="modal-backdrop hidden" id="guideModal">
       <div class="modal-card guide-card">
         <div class="modal-header">
-          <h3>📖 《基础设定 v0.1》核心机制速查</h3>
+          <h3>📖 《AI 异世界》全 6 角色与核心机制速查</h3>
           <button class="icon-close" data-close="guideModal">✕</button>
         </div>
         <div class="guide-body">
           <ul>
-            <li><strong>回合与轮次</strong>：每回合包含多轮。每一轮中所有<strong>剩余攻速 &gt; 0</strong> 的角色同步暗选指令，按<strong>移速高→低</strong>结算；直到所有角色攻速归 0，本回合结束并恢复攻速。</li>
-            <li><strong>暗牌与先手截杀</strong>：双方锁定前无法知晓敌方行动（同阵营可见）。结算时若先手击杀后手，后手本轮指令直接作废。</li>
-            <li><strong>命中与躲闪</strong>：攻击躲闪值（默认 1）≥ 目标躲闪值（默认 0）才能命中。</li>
-            <li><strong>伤害结算顺序</strong>：命中判定 → <strong>格挡减伤</strong>（敌人单次攻击减少自身攻击 300%）→ <strong>坚韧固定减伤</strong>（盾卫固定 -1，高于护盾和生命）→ <strong>护盾吸收</strong>（可叠加、永久）→ <strong>生命扣除</strong>。</li>
-            <li><strong>剑士（3费 · 人类）</strong>：HP 20 / ATK 3 / 攻速 3 / 移速 5。一技能「格挡」（1攻速，下一次敌方攻击减伤 300% ATK，1次/回合）；二技能「重击」（1攻速，300% ATK 伤害，1次/回合）；被动「训练」（每回合结束攻击 +1）。</li>
-            <li><strong>盾卫（3费 · 人类）</strong>：HP 30 / ATK 3 / 攻速 2 / 移速 4。一技能「守卫」（1攻速，自身或友军获得 200% ATK 护盾，1次/回合）；二技能「嘲讽」（1攻速，对至多 2 名敌方造成 50% ATK 伤害，命中后强制其本回合剩余轮次单体只打自己、群攻必含自己）；被动「坚韧」（单次受击伤害固定 -1）。</li>
+            <li><strong>基础规则</strong>：同步暗选、移速高→低结算、先手击杀截断后手；命中需 <code>攻击躲闪值 ≥ 目标躲闪值</code>；伤害按 <code>格挡 → 坚韧(-1) → 护盾 → 生命</code> 结算；生命上限提升时当前生命同增，下降时仅截断超出部分。</li>
+            <li><strong>⚔️ 剑士（3费·人类）</strong>：20 HP / 3 攻 / 3 攻速 / 5 移速。格挡（减伤 300% 攻）、重击（300% 攻）、被动「训练」每回合末基础攻击 +1。</li>
+            <li><strong>🛡️ 盾卫（3费·人类）</strong>：30 HP / 3 攻 / 2 攻速 / 4 移速。守卫（200% 攻永久叠盾）、嘲讽（至多 2 敌 50% 伤+本回合强锁）、被动「坚韧」单次受击 -1。</li>
+            <li><strong>🪄 魔法学徒（4费·人类）</strong>：20 HP / 4 攻 / 3 攻速 / 5 移速。魔法球（200% 伤 + 本回合移速 -2）、小闪电（下回合初移速 +∞ 触发 400% 快照伤 + 下回合攻速 -2，若施法者或目标提前死亡则随机反噬己方）、被动「不靠谱的魔法」施放技能 1/3 不耗攻速、1/3 正常、1/3 失效。</li>
+            <li><strong>👺 哥布林（2费·哥布林）</strong>：15 HP / 2 攻 / 4 攻速 / 6 移速。躲闪（下一次受击躲避值 2）、暗杀（200% 伤，躲闪值 2 可破躲闪）、被动「侵略」本回合只要打掉目标生命，下回合初目标生命上限 -2、自身 +2（多只可叠加）。</li>
+            <li><strong>👹 食人魔（6费·哥布林）</strong>：50 HP / 5 攻 / 3 攻速 / 3 移速。重击（300% 伤）、被动「吞食」回合末可吞食 1 名本回合阵亡的任意阵营角色，获得其 50% 生命上限（单次最多 +10）。</li>
+            <li><strong>🐺 座狼（3费·哥布林）</strong>：20 HP / 3 攻 / 2 攻速 / 6 移速。嗜血（150% 伤，若目标残血则 250%）、冲锋（下回合移速 150%）、被动「骑乘」第一回合可与一名哥布林合体（哥布林攻速降为 2 且禁躲闪，每轮各自行动一次，伤害与负面由座狼全额承担至阵亡）。</li>
           </ul>
         </div>
         <div class="modal-actions">
