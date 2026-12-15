@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 异世界 · 同步暗牌战术对战 MVP v0.1</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 顶部状态与控制栏 -->
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">⚔</div>
+        <div class="brand-text">
+          <h1>AI 异世界 <span class="badge-version">MVP v0.1</span></h1>
+          <p class="brand-sub">同步暗选 · 移速结算 · 多轮攻速博弈原型</p>
+        </div>
+      </div>
+
+      <div class="phase-tracker" id="phaseTracker">
+        <div class="tracker-pill">
+          <span class="label">回合</span>
+          <strong id="roundNum">1</strong>
+        </div>
+        <div class="tracker-pill">
+          <span class="label">当前轮</span>
+          <strong id="phaseNum">1</strong>
+        </div>
+        <div class="tracker-pill accent">
+          <span class="label">状态</span>
+          <strong id="phaseStage">阵容编排</strong>
+        </div>
+        <div class="tracker-pill subtle" title="同移速单位在同一轮中的先后手判定规则">
+          <span class="label">同速先手</span>
+          <strong id="tieBreakerBadge">蓝方优先</strong>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button class="btn btn-ghost btn-sm" id="btnToggleSettings" title="调整 MVP 边界规则参数">⚙ 规则参数</button>
+        <button class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看 v0.1 机制速查">📖 规则速查</button>
+        <button class="btn btn-outline btn-sm" id="btnRestartDraft">↺ 重选阵容</button>
+      </div>
+    </header>
+
+    <!-- 移速行动序预览条（战斗中显示） -->
+    <section class="timeline-bar hidden" id="timelineBar">
+      <div class="timeline-label">本轮移速序</div>
+      <div class="timeline-track" id="timelineTrack"></div>
+      <div class="speed-controls">
+        <label class="speed-toggle">
+          <input type="checkbox" id="chkFastAnim" />
+          <span>快速演出</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- 主工作区 -->
+    <main class="main-layout">
+      <!-- 左侧/中央：阵容选人 或 战场舞台 -->
+      <section class="stage-area">
+        <!-- 1. 阵容选择阶段 -->
+        <div class="draft-panel" id="draftPanel">
+          <div class="draft-header">
+            <div>
+              <h2>⚔ 战前编队 · 选择出战角色</h2>
+              <p>基于《基础设定 v0.1》构建。选择双方阵营角色与对战模式，立即体验同步暗牌与攻速轮次博弈。</p>
+            </div>
+            <div class="mode-switch" role="group" aria-label="对战模式">
+              <button class="mode-btn active" data-mode="pve">🤖 人机对战 (PvE)</button>
+              <button class="mode-btn" data-mode="pvp">🎭 双人暗牌热座 (PvP)</button>
+            </div>
+          </div>
+
+          <div class="preset-bar">
+            <span class="preset-label">快速预设：</span>
+            <button class="chip-btn" data-preset="classic">经典 2v2（剑士+盾卫）</button>
+            <button class="chip-btn" data-preset="duel">极速 1v1（剑士对决）</button>
+            <button class="chip-btn" data-preset="spear_shield">矛与盾（双剑 vs 双盾）</button>
+            <button class="chip-btn" data-preset="squad3">3v3 团战（9费大战）</button>
+          </div>
+
+          <div class="draft-grid">
+            <!-- 蓝方选人 -->
+            <div class="draft-side blue">
+              <div class="side-head">
+                <h3>🔵 蓝方阵营（玩家一）</h3>
+                <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">9</span></span>
+              </div>
+              <div class="roster-pool" id="bluePool"></div>
+              <div class="selected-list-wrap">
+                <div class="selected-title">已选出战单位（点击移除）</div>
+                <div class="selected-list" id="blueSelected"></div>
+              </div>
+            </div>
+
+            <!-- 红方选人 -->
+            <div class="draft-side red">
+              <div class="side-head">
+                <h3>🔴 红方阵营（<span id="redSideRole">AI 对手</span>）</h3>
+                <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">9</span></span>
+              </div>
+              <div class="roster-pool" id="redPool"></div>
+              <div class="selected-list-wrap">
+                <div class="selected-title">已选出战单位（点击移除）</div>
+                <div class="selected-list" id="redSelected"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="draft-footer">
+            <div class="draft-tip" id="draftTip">双方至少各选择 1 名角色即可开战。</div>
+            <button class="btn btn-primary btn-lg" id="btnStartBattle">⚔ 开启战斗</button>
+          </div>
+        </div>
+
+        <!-- 2. 战斗舞台 -->
+        <div class="battle-stage hidden" id="battleStage">
+          <!-- 顶部横幅提示（选目标 / 开牌播报 / 胜负结算） -->
+          <div class="battle-banner" id="battleBanner">
+            <span class="banner-icon">✦</span>
+            <span class="banner-text" id="bannerText">请为蓝方所有可行动角色暗选本轮指令。</span>
+          </div>
+
+          <!-- 双方战场对阵区 -->
+          <div class="arena-grid">
+            <div class="faction-column blue-col">
+              <div class="faction-header">
+                <span class="faction-dot blue"></span>
+                <h3>蓝方阵营</h3>
+                <span class="faction-status" id="blueFactionStatus">暗选中</span>
+              </div>
+              <div class="unit-slots" id="blueUnits"></div>
+            </div>
+
+            <div class="arena-divider">
+              <div class="vs-badge" id="vsBadge">VS</div>
+              <div class="reveal-callout hidden" id="revealCallout">
+                <div class="reveal-step-tag" id="revealStepTag">开牌结算</div>
+                <div class="reveal-actor" id="revealActor"></div>
+                <div class="reveal-desc" id="revealDesc"></div>
+              </div>
+            </div>
+
+            <div class="faction-column red-col">
+              <div class="faction-header">
+                <span class="faction-dot red"></span>
+                <h3 id="redFactionTitle">红方阵营 (AI)</h3>
+                <span class="faction-status" id="redFactionStatus">待机</span>
+              </div>
+              <div class="unit-slots" id="redUnits"></div>
+            </div>
+          </div>
+
+          <!-- 底部指令操作台 -->
+          <div class="command-dock" id="commandDock">
+            <div class="dock-left">
+              <div class="active-unit-brief" id="activeUnitBrief">
+                <div class="brief-title">点击左侧己方角色进行指令编排</div>
+                <div class="brief-sub">同阵营彼此知晓行动；敌方行动将在双方锁定后同步揭晓。</div>
+              </div>
+              <div class="skill-deck" id="skillDeck"></div>
+            </div>
+
+            <div class="dock-right">
+              <div class="ready-summary" id="readySummary">
+                已就绪：<strong>0 / 0</strong>
+              </div>
+              <div class="dock-buttons">
+                <button class="btn btn-ghost btn-sm" id="btnAutoFill">⚡ 快速普攻补全</button>
+                <button class="btn btn-ghost btn-sm" id="btnClearPlans">清空指令</button>
+                <button class="btn btn-primary" id="btnCommitPhase" disabled>🔒 锁定指令并开牌</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右侧：实时战报与伤害算式日志 -->
+      <aside class="log-panel">
+        <div class="log-header">
+          <h3>📜 战报与验算日志</h3>
+          <div class="log-tools">
+            <button class="btn btn-ghost btn-xs" id="btnCopyLog" title="复制战报文本">复制</button>
+            <button class="btn btn-ghost btn-xs" id="btnClearLog" title="清空日志">清空</button>
+          </div>
+        </div>
+        <div class="log-list" id="logList">
+          <div class="log-item system">
+            欢迎来到《AI 异世界》MVP 原型！所有伤害结算都会完整展示算式，方便你直接核对规则。
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- PvP 隐私遮罩（双人同屏暗牌交接） -->
+    <div class="modal-backdrop hidden" id="pvpCurtain">
+      <div class="modal-card curtain-card">
+        <div class="curtain-icon">🎭</div>
+        <h2 id="curtainTitle">蓝方已完成暗选</h2>
+        <p id="curtainDesc">请移交视角给红方玩家，避免提前看到蓝方本轮指令。</p>
+        <button class="btn btn-primary btn-lg" id="btnCurtainContinue">我是红方，开始暗选</button>
+      </div>
+    </div>
+
+    <!-- 胜负结算弹窗 -->
+    <div class="modal-backdrop hidden" id="victoryModal">
+      <div class="modal-card victory-card">
+        <div class="victory-icon" id="victoryIcon">🏆</div>
+        <h2 id="victoryTitle">蓝方获胜！</h2>
+        <p id="victorySummary"></p>
+        <div class="victory-stats" id="victoryStats"></div>
+        <div class="modal-actions">
+          <button class="btn btn-outline" id="btnRematch">↺ 原阵容再来一局</button>
+          <button class="btn btn-primary" id="btnBackToDraft">⚔ 返回选人界面</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 规则参数抽屉弹窗（处理 v0.1 原稿中待明确的边界选项） -->
+    <div class="modal-backdrop hidden" id="settingsModal">
+      <div class="modal-card settings-card">
+        <div class="modal-header">
+          <h3>⚙ MVP 边界规则参数（用于测试原稿未明确项）</h3>
+          <button class="icon-close" data-close="settingsModal">✕</button>
+        </div>
+        <div class="settings-body">
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">小数伤害取整方式（如嘲讽 50% × 3 = 1.5）</div>
+              <div class="setting-desc">影响盾卫「嘲讽」面对「坚韧 -1」时的实际穿透伤害。</div>
+            </div>
+            <select id="optRounding">
+              <option value="ceil">向上取整（1.5 → 2）</option>
+              <option value="floor">向下取整（1.5 → 1）</option>
+              <option value="exact">保留小数（1.5）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">同移速先手打破规则</div>
+              <div class="setting-desc">v0.1 未定义移速相等时谁先行动。</div>
+            </div>
+            <select id="optTieBreaker">
+              <option value="alternate">每轮交替先手（默认，最公平）</option>
+              <option value="blue">始终蓝方优先</option>
+              <option value="random">每轮随机掷骰</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">盾卫「嘲讽」每回合使用上限</div>
+              <div class="setting-desc">v0.1 漏写了嘲讽的攻速消耗与回合上限（默认 1 攻速）。</div>
+            </div>
+            <select id="optTauntLimit">
+              <option value="1">每回合限 1 次（推荐）</option>
+              <option value="99">无回合次数限制</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">剑士被动「训练」生效范围</div>
+              <div class="setting-desc">原稿写“人类士兵基础攻击+1”，可切换测试仅自身或全体人类。</div>
+            </div>
+            <select id="optTrainingScope">
+              <option value="self">仅剑士自身每回合 +1</option>
+              <option value="human_all">己方全体人类阵营每回合 +1</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">单方编队费用上限</div>
+              <div class="setting-desc">调整每方可选角色总费用上限。</div>
+            </div>
+            <select id="optMaxCost">
+              <option value="6">6 费（最多 2 人）</option>
+              <option value="9" selected>9 费（最多 3 人）</option>
+              <option value="12">12 费（最多 4 人）</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" data-close="settingsModal">取消</button>
+          <button class="btn btn-primary" id="btnSaveSettings">保存并应用</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 规则速查弹窗 -->
+    <div class="modal-backdrop hidden" id="guideModal">
+      <div class="modal-card guide-card">
+        <div class="modal-header">
+          <h3>📖 《基础设定 v0.1》核心机制速查</h3>
+          <button class="icon-close" data-close="guideModal">✕</button>
+        </div>
+        <div class="guide-body">
+          <ul>
+            <li><strong>回合与轮次</strong>：每回合包含多轮。每一轮中所有<strong>剩余攻速 &gt; 0</strong> 的角色同步暗选指令，按<strong>移速高→低</strong>结算；直到所有角色攻速归 0，本回合结束并恢复攻速。</li>
+            <li><strong>暗牌与先手截杀</strong>：双方锁定前无法知晓敌方行动（同阵营可见）。结算时若先手击杀后手，后手本轮指令直接作废。</li>
+            <li><strong>命中与躲闪</strong>：攻击躲闪值（默认 1）≥ 目标躲闪值（默认 0）才能命中。</li>
+            <li><strong>伤害结算顺序</strong>：命中判定 → <strong>格挡减伤</strong>（敌人单次攻击减少自身攻击 300%）→ <strong>坚韧固定减伤</strong>（盾卫固定 -1，高于护盾和生命）→ <strong>护盾吸收</strong>（可叠加、永久）→ <strong>生命扣除</strong>。</li>
+            <li><strong>剑士（3费 · 人类）</strong>：HP 20 / ATK 3 / 攻速 3 / 移速 5。一技能「格挡」（1攻速，下一次敌方攻击减伤 300% ATK，1次/回合）；二技能「重击」（1攻速，300% ATK 伤害，1次/回合）；被动「训练」（每回合结束攻击 +1）。</li>
+            <li><strong>盾卫（3费 · 人类）</strong>：HP 30 / ATK 3 / 攻速 2 / 移速 4。一技能「守卫」（1攻速，自身或友军获得 200% ATK 护盾，1次/回合）；二技能「嘲讽」（1攻速，对至多 2 名敌方造成 50% ATK 伤害，命中后强制其本回合剩余轮次单体只打自己、群攻必含自己）；被动「坚韧」（单次受击伤害固定 -1）。</li>
+          </ul>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" data-close="guideModal">明白了</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
