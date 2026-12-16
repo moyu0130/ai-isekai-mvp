@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 异世界 · 同步暗牌战术对战 MVP v0.2</title>
+  <meta name="description" content="AI 异世界：同步暗牌、移速先手与多轮攻速博弈的回合制战术对战原型。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131826'/%3E%3Crect x='3' y='3' width='58' height='58' rx='12' fill='none' stroke='%23e2b857' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-size='34' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E" />
+  <title>AI 异世界 · 同步暗牌战术对战</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -13,8 +15,8 @@
       <div class="brand">
         <div class="brand-emblem" aria-hidden="true">⚔</div>
         <div class="brand-text">
-          <h1>AI 异世界 <span class="badge-version">MVP v0.2</span></h1>
-          <p class="brand-sub">人类 vs 哥布林 · 同步暗牌 · 多轮攻速与跨回合结算</p>
+          <h1>AI 异世界 <span class="badge-version">v0.2</span></h1>
+          <p class="brand-sub">同步暗选 · 移速结算 · 多轮攻速战术博弈</p>
         </div>
       </div>
 
@@ -35,21 +37,29 @@
           <span class="label">同速先手</span>
           <strong id="tieBreakerBadge">蓝方优先</strong>
         </div>
+        <div class="tracker-pill subtle hidden" id="seedPill" title="本局随机种子（用于复现随机事件）">
+          <span class="label">种子</span>
+          <strong id="seedValue">-</strong>
+        </div>
       </div>
 
       <div class="top-actions">
-        <button class="btn btn-ghost btn-sm" id="btnToggleSettings" title="调整边界规则参数">⚙ 规则参数</button>
-        <button class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 6 角色与机制速查">📖 规则速查</button>
-        <button class="btn btn-outline btn-sm" id="btnRestartDraft">↺ 重选阵容</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnToggleSettings" title="查看或自定义对局规则">⚙ 规则设置</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 6 角色与机制速查">📖 规则速查</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btnRestartDraft">↺ 重选阵容</button>
       </div>
     </header>
 
     <!-- 移速行动序预览条（战斗中显示） -->
-    <section class="timeline-bar hidden" id="timelineBar">
+    <section class="timeline-bar hidden" id="timelineBar" aria-label="本轮移速行动序">
       <div class="timeline-label">本轮移速序</div>
       <div class="timeline-track" id="timelineTrack"></div>
       <div class="speed-controls">
-        <label class="speed-toggle">
+        <label class="speed-toggle" title="启用后，开牌结算每次行动会暂停，点击「下一步」继续">
+          <input type="checkbox" id="chkStepMode" />
+          <span>逐条步进</span>
+        </label>
+        <label class="speed-toggle" title="大幅缩短结算动画间隔">
           <input type="checkbox" id="chkFastAnim" />
           <span>快速演出</span>
         </label>
@@ -64,21 +74,27 @@
         <div class="draft-panel" id="draftPanel">
           <div class="draft-header">
             <div>
-              <h2>⚔ 战前编队 · 选择出战角色（全 6 角色 · 双阵营）</h2>
-              <p>已完整收录人类阵营（剑士/盾卫/魔法学徒）与哥布林阵营（哥布林/座狼/食人魔）全套技能与跨回合机制。</p>
+              <h2>⚔ 战前编队 · 选择出战角色</h2>
+              <p>选择双阵营出战单位与对战模式；支持快捷键（1-3 选技能、Tab 切单位、Enter 锁定、Esc 取消）。</p>
             </div>
-            <div class="mode-switch" role="group" aria-label="对战模式">
-              <button class="mode-btn active" data-mode="pve">🤖 人机对战 (PvE)</button>
-              <button class="mode-btn" data-mode="pvp">🎭 双人暗牌热座 (PvP)</button>
+            <div class="mode-controls">
+              <div class="mode-switch" role="group" aria-label="对战模式">
+                <button type="button" class="mode-btn active" data-mode="pve">🤖 人机对战 (PvE)</button>
+                <button type="button" class="mode-btn" data-mode="pvp">🎭 双人暗牌热座 (PvP)</button>
+              </div>
             </div>
           </div>
 
           <div class="preset-bar">
             <span class="preset-label">快速预设：</span>
-            <button class="chip-btn" data-preset="faction_war">⚔ 人类 vs 哥布林（全机制体验）</button>
-            <button class="chip-btn" data-preset="wolf_raid">🐺 狼骑突袭 vs 人类法盾</button>
-            <button class="chip-btn" data-preset="ogre_boss">👹 食人魔领主战</button>
-            <button class="chip-btn" data-preset="classic">🛡️ 经典 2v2（剑士+盾卫）</button>
+            <button type="button" class="chip-btn" data-preset="faction_war">⚔ 人类 vs 哥布林</button>
+            <button type="button" class="chip-btn" data-preset="wolf_raid">🐺 狼骑突袭 vs 法盾</button>
+            <button type="button" class="chip-btn" data-preset="ogre_boss">👹 食人魔领主战</button>
+            <button type="button" class="chip-btn" data-preset="classic">🛡️ 经典 2v2</button>
+            <label class="blind-draft-toggle hidden" id="pvpBlindDraftWrap" title="双人同屏选人时隐藏对方已选列表，避免偷看阵容">
+              <input type="checkbox" id="chkPvpBlindDraft" checked />
+              <span>🎭 防窥选人</span>
+            </label>
           </div>
 
           <div class="draft-grid">
@@ -86,11 +102,15 @@
             <div class="draft-side blue">
               <div class="side-head">
                 <h3>🔵 蓝方阵营（玩家一）</h3>
-                <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">12</span></span>
+                <div class="side-head-actions">
+                  <button type="button" class="btn btn-ghost btn-xs hidden" id="btnToggleBlueMask">👁 显示/遮盖</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btnRandomBlue" title="按当前费用上限随机生成蓝方阵容">🎲 随机</button>
+                  <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">12</span></span>
+                </div>
               </div>
               <div class="roster-pool" id="bluePool"></div>
               <div class="selected-list-wrap">
-                <div class="selected-title">已选出战单位（点击移除）</div>
+                <div class="selected-title" id="blueSelectedTitle">已选出战单位（点击移除）</div>
                 <div class="selected-list" id="blueSelected"></div>
               </div>
             </div>
@@ -98,12 +118,16 @@
             <!-- 红方选人 -->
             <div class="draft-side red">
               <div class="side-head">
-                <h3>🔴 红方阵营（<span id="redSideRole">AI 对手</span>）</h3>
-                <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">12</span></span>
+                <h3>🔴 <span id="redSideTitle">敌方 AI 阵容（可自定义）</span></h3>
+                <div class="side-head-actions">
+                  <button type="button" class="btn btn-ghost btn-xs hidden" id="btnToggleRedMask">👁 显示/遮盖</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btnRandomRed" title="按当前费用上限随机生成红方阵容">🎲 随机对手</button>
+                  <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">12</span></span>
+                </div>
               </div>
               <div class="roster-pool" id="redPool"></div>
               <div class="selected-list-wrap">
-                <div class="selected-title">已选出战单位（点击移除）</div>
+                <div class="selected-title" id="redSelectedTitle">已选对手单位（点击移除）</div>
                 <div class="selected-list" id="redSelected"></div>
               </div>
             </div>
@@ -111,7 +135,7 @@
 
           <div class="draft-footer">
             <div class="draft-tip" id="draftTip">双方至少各选择 1 名角色即可开战。</div>
-            <button class="btn btn-primary btn-lg" id="btnStartBattle">⚔ 开启战斗</button>
+            <button type="button" class="btn btn-primary btn-lg" id="btnStartBattle">⚔ 开启战斗</button>
           </div>
         </div>
 
@@ -119,11 +143,11 @@
         <div class="battle-stage hidden" id="battleStage">
           <!-- 顶部横幅提示 -->
           <div class="battle-banner" id="battleBanner">
-            <span class="banner-icon">✦</span>
+            <span class="banner-icon" aria-hidden="true">✦</span>
             <span class="banner-text" id="bannerText">请为蓝方所有可行动角色暗选本轮指令。</span>
           </div>
 
-          <!-- 待触发延迟效果条（例如下回合小闪电预警） -->
+          <!-- 待触发延迟效果条 -->
           <div class="delayed-bar hidden" id="delayedBar">
             <span class="delayed-label">⚡ 下回合初待触发</span>
             <div class="delayed-list" id="delayedList"></div>
@@ -142,10 +166,12 @@
 
             <div class="arena-divider">
               <div class="vs-badge" id="vsBadge">VS</div>
-              <div class="reveal-callout hidden" id="revealCallout">
+              <div class="reveal-callout hidden" id="revealCallout" aria-live="polite">
                 <div class="reveal-step-tag" id="revealStepTag">开牌结算</div>
+                <div class="reveal-direction" id="revealDirection"></div>
                 <div class="reveal-actor" id="revealActor"></div>
                 <div class="reveal-desc" id="revealDesc"></div>
+                <button type="button" class="btn btn-primary btn-xs hidden" id="btnNextStep">▶ 下一步</button>
               </div>
             </div>
 
@@ -159,7 +185,7 @@
             </div>
           </div>
 
-          <!-- 底部指令操作台 -->
+          <!-- 底部指令操作台（窄屏自动吸底） -->
           <div class="command-dock" id="commandDock">
             <div class="dock-left">
               <div class="active-unit-brief" id="activeUnitBrief">
@@ -175,99 +201,125 @@
                 已就绪：<strong>0 / 0</strong>
               </div>
               <div class="dock-buttons">
-                <button class="btn btn-ghost btn-sm" id="btnAutoFill">⚡ 快速普攻补全</button>
-                <button class="btn btn-ghost btn-sm" id="btnClearPlans">清空指令</button>
-                <button class="btn btn-primary" id="btnCommitPhase" disabled>🔒 锁定指令并开牌</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnRepeatLast" title="沿用上一轮相同的技能与目标（若仍合法）" disabled>🔁 沿用上轮</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnUndoPlan" title="撤销最近一次分配的指令" disabled>↶ 撤销</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAutoFill" title="为剩余未编排单位自动填入普攻">⚡ 普攻补全</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnClearPlans">清空</button>
+                <button type="button" class="btn btn-primary" id="btnCommitPhase" disabled>🔒 锁定指令并开牌</button>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 右侧：实时战报与伤害算式日志 -->
-      <aside class="log-panel">
+      <!-- 右侧：实时战报与伤害算式日志（窄屏支持折叠） -->
+      <aside class="log-panel" id="logPanel" aria-label="战报与验算日志">
         <div class="log-header">
-          <h3>📜 战报与验算日志</h3>
+          <div class="log-title-wrap">
+            <h3>📜 战报与验算日志</h3>
+            <span class="log-count" id="logCount">1</span>
+          </div>
           <div class="log-tools">
-            <button class="btn btn-ghost btn-xs" id="btnCopyLog" title="复制战报文本">复制</button>
-            <button class="btn btn-ghost btn-xs" id="btnClearLog" title="清空日志">清空</button>
+            <button type="button" class="btn btn-ghost btn-xs mobile-only" id="btnToggleLogCollapse">折叠</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnCopyLog" title="复制战报文本">复制</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" title="清空日志">清空</button>
           </div>
         </div>
-        <div class="log-list" id="logList">
+        <div class="log-list" id="logList" aria-live="polite">
           <div class="log-item system">
-            欢迎来到《AI 异世界》MVP v0.2！已支持全部 6 名角色、双阵营及延迟/概率/骑乘/吞食机制，所有结算公式全程透明。
+            欢迎来到《AI 异世界》！所有结算公式全程透明，方便直接验算每一步伤害与状态。
           </div>
         </div>
       </aside>
     </main>
 
     <!-- 第一回合座狼骑乘选择弹窗 -->
-    <div class="modal-backdrop hidden" id="mountModal">
+    <div class="modal-backdrop hidden" id="mountModal" role="dialog" aria-modal="true" aria-labelledby="mountModalTitle">
       <div class="modal-card choice-card">
         <div class="modal-header">
           <h3 id="mountModalTitle">🐺 被动「骑乘」· 选择合体哥布林</h3>
         </div>
+        <div class="owner-banner hidden" id="mountOwnerBanner"></div>
         <p class="modal-sub" id="mountModalDesc">
           座狼可在第一回合选择一名己方「哥布林」骑乘合体：移速取座狼，哥布林攻速降为 2 且无法使用「躲闪」，每轮座狼与哥布林可各自行动一次；所有伤害与负面效果由座狼承担，座狼阵亡后哥布林独立作战。
         </p>
         <div class="choice-list" id="mountChoiceList"></div>
         <div class="modal-actions">
-          <button class="btn btn-ghost" id="btnSkipMount">本局不骑乘（独立作战）</button>
+          <button type="button" class="btn btn-ghost" id="btnSkipMount">本局不骑乘（独立作战）</button>
         </div>
       </div>
     </div>
 
     <!-- 回合末食人魔吞食选择弹窗 -->
-    <div class="modal-backdrop hidden" id="devourModal">
+    <div class="modal-backdrop hidden" id="devourModal" role="dialog" aria-modal="true" aria-labelledby="devourModalTitle">
       <div class="modal-card choice-card">
         <div class="modal-header">
           <h3 id="devourModalTitle">🍖 食人魔被动「吞食」</h3>
         </div>
+        <div class="owner-banner hidden" id="devourOwnerBanner"></div>
         <p class="modal-sub" id="devourModalDesc">
           本回合有角色阵亡！选择至多 1 名阵亡角色吞食，获得其 50% 生命上限（单次上限为食人魔初始生命上限的 20%，即 +10），当前生命同步提升。
         </p>
         <div class="choice-list" id="devourChoiceList"></div>
         <div class="modal-actions">
-          <button class="btn btn-ghost" id="btnSkipDevour">放弃本回合吞食</button>
+          <button type="button" class="btn btn-ghost" id="btnSkipDevour">放弃本回合吞食</button>
         </div>
       </div>
     </div>
 
-    <!-- PvP 隐私遮罩（双人同屏暗牌交接） -->
-    <div class="modal-backdrop hidden" id="pvpCurtain">
+    <!-- PvP 隐私交接遮罩 -->
+    <div class="modal-backdrop hidden" id="pvpCurtain" role="dialog" aria-modal="true" aria-labelledby="curtainTitle">
       <div class="modal-card curtain-card">
-        <div class="curtain-icon">🎭</div>
-        <h2 id="curtainTitle">蓝方已完成暗选</h2>
-        <p id="curtainDesc">请移交视角给红方玩家，避免提前看到蓝方本轮指令。</p>
-        <button class="btn btn-primary btn-lg" id="btnCurtainContinue">我是红方，开始暗选</button>
+        <div class="curtain-icon" id="curtainIcon">🎭</div>
+        <h2 id="curtainTitle">请交接视角</h2>
+        <p id="curtainDesc">为确保暗牌博弈公平，请切换至对应阵营玩家后再继续操作。</p>
+        <button type="button" class="btn btn-primary btn-lg" id="btnCurtainContinue">准备就绪，继续</button>
+      </div>
+    </div>
+
+    <!-- 通用二次确认弹窗（替代浏览器原生 confirm） -->
+    <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-card confirm-card">
+        <div class="modal-header">
+          <h3 id="confirmTitle">确认操作</h3>
+          <button type="button" class="icon-close" id="btnConfirmClose" aria-label="关闭">✕</button>
+        </div>
+        <p class="modal-sub" id="confirmDesc">确定执行此操作吗？</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btnConfirmCancel">取消</button>
+          <button type="button" class="btn btn-primary" id="btnConfirmOk">确认</button>
+        </div>
       </div>
     </div>
 
     <!-- 胜负结算弹窗 -->
-    <div class="modal-backdrop hidden" id="victoryModal">
+    <div class="modal-backdrop hidden" id="victoryModal" role="dialog" aria-modal="true" aria-labelledby="victoryTitle">
       <div class="modal-card victory-card">
         <div class="victory-icon" id="victoryIcon">🏆</div>
         <h2 id="victoryTitle">蓝方获胜！</h2>
         <p id="victorySummary"></p>
         <div class="victory-stats" id="victoryStats"></div>
         <div class="modal-actions">
-          <button class="btn btn-outline" id="btnRematch">↺ 原阵容再来一局</button>
-          <button class="btn btn-primary" id="btnBackToDraft">⚔ 返回选人界面</button>
+          <button type="button" class="btn btn-outline" id="btnRematch">↺ 原阵容再来一局</button>
+          <button type="button" class="btn btn-primary" id="btnBackToDraft">⚔ 返回选人界面</button>
         </div>
       </div>
     </div>
 
-    <!-- 规则参数抽屉弹窗 -->
-    <div class="modal-backdrop hidden" id="settingsModal">
+    <!-- 规则设置弹窗（局内锁定快照，支持恢复默认与本地持久化） -->
+    <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="modal-card settings-card">
         <div class="modal-header">
-          <h3>⚙ 边界规则参数（用于测试设定中的待明确项）</h3>
-          <button class="icon-close" data-close="settingsModal">✕</button>
+          <h3 id="settingsTitle">⚙ 自定义对局规则</h3>
+          <button type="button" class="icon-close" data-close="settingsModal" aria-label="关闭">✕</button>
+        </div>
+        <div class="snapshot-notice hidden" id="settingsSnapshotNotice">
+          🔒 当前战局已锁定开战时的规则快照以保证一致性；此处修改将自动保存并在下一局生效。
         </div>
         <div class="settings-body">
           <div class="setting-row">
             <div>
-              <div class="setting-name">小数伤害取整方式（如嘲讽 50%×3=1.5、嗜血 150%×3=4.5）</div>
+              <div class="setting-name">小数伤害取整方式（如 50%×3=1.5、150%×3=4.5）</div>
               <div class="setting-desc">决定百分比倍率产生小数时的结算数值。</div>
             </div>
             <select id="optRounding">
@@ -278,8 +330,8 @@
           </div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">同移速先手打破规则</div>
-              <div class="setting-desc">移速相等时的先后手裁定方式。</div>
+              <div class="setting-name">同移速先手判定规则</div>
+              <div class="setting-desc">同一轮中双方移速相等时的先后手裁定方式。</div>
             </div>
             <select id="optTieBreaker">
               <option value="alternate">每轮交替先手（默认）</option>
@@ -290,17 +342,17 @@
           <div class="setting-row">
             <div>
               <div class="setting-name">盾卫「嘲讽」与座狼「冲锋」回合次数上限</div>
-              <div class="setting-desc">原稿未注明此二技能的每回合使用上限。</div>
+              <div class="setting-desc">控制这两个功能技能每回合可使用次数。</div>
             </div>
             <select id="optTauntLimit">
-              <option value="1">每回合限 1 次（推荐）</option>
+              <option value="1">每回合限 1 次（默认）</option>
               <option value="99">无回合次数限制</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">剑士被动「训练」生效范围</div>
-              <div class="setting-desc">测试“人类士兵”仅指剑士自身，或全体人类单位。</div>
+              <div class="setting-desc">每回合结束基础攻击 +1 的生效对象。</div>
             </div>
             <select id="optTrainingScope">
               <option value="self">仅剑士自身每回合 +1</option>
@@ -310,7 +362,7 @@
           <div class="setting-row">
             <div>
               <div class="setting-name">骑乘合体行动先后顺序</div>
-              <div class="setting-desc">座狼与骑手哥布林同轮出手时谁先打（影响嗜血 250% 触发）。</div>
+              <div class="setting-desc">座狼与骑手哥布林同轮出手时的结算顺序。</div>
             </div>
             <select id="optMountOrder">
               <option value="wolf_first">座狼先出手 → 哥布林后出手</option>
@@ -319,30 +371,33 @@
           </div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">单方编队费用上限</div>
-              <div class="setting-desc">调整每方可选角色总费用上限。</div>
+              <div class="setting-name">单方编队费用上限（仅影响选人阶段）</div>
+              <div class="setting-desc">调整每方可选角色的总费用预算。</div>
             </div>
             <select id="optMaxCost">
               <option value="9">9 费</option>
-              <option value="12" selected>12 费（推荐）</option>
+              <option value="12" selected>12 费（默认）</option>
               <option value="15">15 费</option>
               <option value="18">18 费</option>
             </select>
           </div>
         </div>
-        <div class="modal-actions">
-          <button class="btn btn-ghost" data-close="settingsModal">取消</button>
-          <button class="btn btn-primary" id="btnSaveSettings">保存并应用</button>
+        <div class="modal-actions modal-actions-split">
+          <button type="button" class="btn btn-outline btn-sm" id="btnResetSettings">↺ 恢复默认</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-ghost" data-close="settingsModal">取消</button>
+            <button type="button" class="btn btn-primary" id="btnSaveSettings">保存设置</button>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- 规则速查弹窗 -->
-    <div class="modal-backdrop hidden" id="guideModal">
+    <div class="modal-backdrop hidden" id="guideModal" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
       <div class="modal-card guide-card">
         <div class="modal-header">
-          <h3>📖 《AI 异世界》全 6 角色与核心机制速查</h3>
-          <button class="icon-close" data-close="guideModal">✕</button>
+          <h3 id="guideTitle">📖 全 6 角色与核心机制速查</h3>
+          <button type="button" class="icon-close" data-close="guideModal" aria-label="关闭">✕</button>
         </div>
         <div class="guide-body">
           <ul>
@@ -354,9 +409,12 @@
             <li><strong>👹 食人魔（6费·哥布林）</strong>：50 HP / 5 攻 / 3 攻速 / 3 移速。重击（300% 伤）、被动「吞食」回合末可吞食 1 名本回合阵亡的任意阵营角色，获得其 50% 生命上限（单次最多 +10）。</li>
             <li><strong>🐺 座狼（3费·哥布林）</strong>：20 HP / 3 攻 / 2 攻速 / 6 移速。嗜血（150% 伤，若目标残血则 250%）、冲锋（下回合移速 150%）、被动「骑乘」第一回合可与一名哥布林合体（哥布林攻速降为 2 且禁躲闪，每轮各自行动一次，伤害与负面由座狼全额承担至阵亡）。</li>
           </ul>
+          <div class="shortcut-tips">
+            <strong>⌨️ 战斗快捷键</strong>：<code>1</code>/<code>2</code>/<code>3</code> 选技能 · <code>Tab</code> 切换己方单位 · <code>Enter</code> 锁定开牌 / 步进下一步 · <code>Esc</code> 取消目标或关闭弹窗
+          </div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn-primary" data-close="guideModal">明白了</button>
+          <button type="button" class="btn btn-primary" data-close="guideModal">明白了</button>
         </div>
       </div>
     </div>
