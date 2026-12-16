@@ -99,7 +99,7 @@
           attackDodge: 1,
           multiplier: 0.5,
           shortDesc: (u) =>
-            `对至多 2 敌造成 ${fmtNum(calcScaledDamage(u.atk, 0.5))} (50% 攻击) 伤害并强制本回合剩余轮次锁定自己`
+            `先制优先结算：对至多 2 敌造成 ${fmtNum(calcScaledDamage(u.atk, 0.5))} (50% 攻击) 伤害，命中后当轮及本回合剩余轮次立即强行改向锁定自己`
         }
       ]
     },
@@ -1289,13 +1289,18 @@
       });
     });
 
+    function isTauntPriorityCard(cardUnit) {
+      const plan = b.plans[cardUnit.side][cardUnit.id];
+      return Boolean(plan && plan.skillId === 'taunt');
+    }
+
     const orderedCards = getSortedTurnOrder(
       Array.from(activeCardIds).map(getUnitById).filter(Boolean)
-    );
+    ).sort((a, c) => (isTauntPriorityCard(c) ? 1 : 0) - (isTauntPriorityCard(a) ? 1 : 0));
 
     renderBattle();
     $('revealCallout').classList.remove('hidden');
-    $('bannerText').textContent = '双方指令已同步揭晓！正在按移速顺序逐条结算……';
+    $('bannerText').textContent = '双方指令已同步揭晓！正在按先制与移速顺序逐条结算……';
 
     const revealSummary = orderedCards
       .map((u) => {
@@ -1307,7 +1312,8 @@
           const p2 = r && b.plans[u.side][r.id];
           if (p2) parts.push(`骑手:${getSkillDef(r, p2.skillId).name}`);
         }
-        return `${u.name}(速${getEffectiveSpd(u)})→${parts.join('+')}`;
+        const spdTag = isTauntPriorityCard(u) ? '嘲讽先制' : `速${getEffectiveSpd(u)}`;
+        return `${u.name}(${spdTag})→${parts.join('+')}`;
       })
       .join(' ｜ ');
     addLog(`🃏 本轮开牌序：${revealSummary}`, 'system');
@@ -1339,7 +1345,10 @@
         b.actingUnitId = actor.mountedOnId ? actor.mountedOnId : actor.id;
         renderBattle();
 
-        $('revealStepTag').textContent = `结算 ${i + 1} / ${orderedCards.length} · 移速 ${getEffectiveSpd(cardUnit)}`;
+        const isTauntAct = skill.id === 'taunt';
+        $('revealStepTag').textContent = isTauntAct
+          ? `结算 ${i + 1} / ${orderedCards.length} · ⚡ 嘲讽先制`
+          : `结算 ${i + 1} / ${orderedCards.length} · 移速 ${getEffectiveSpd(cardUnit)}`;
         $('revealActor').textContent = `${actor.avatar} ${actor.name}${actor.mountedOnId ? ' (骑乘)' : ''}`;
 
         if (!actor.alive) {
@@ -1378,6 +1387,17 @@
         b.totalActionsResolved += 1;
 
         if (!skillFizzled) {
+          const redir = enforceTauntRedirect(actor, skill, plan.targets);
+          if (redir.redirected) {
+            const oldNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
+            plan.targets = redir.targets;
+            const newNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
+            addLog(
+              `💢 ${actor.name} 受【${redir.taunter.name}】嘲讽即刻生效影响，「${skill.name}」原定目标 ${oldNames} 已被强制改向为 ${newNames}！`,
+              redir.taunter.side
+            );
+            spawnFloatText(b.actingUnitId, '💢 嘲讽改向!', 'dmg');
+          }
           await executeSingleAction(actor, skill, plan.targets);
         }
 
@@ -1401,6 +1421,42 @@
     } else {
       await finishRoundAndStartNext();
     }
+  }
+
+  function enforceTauntRedirect(actor, skill, targetIds) {
+    if (skill.targetType !== 'enemy_single' && skill.targetType !== 'enemy_multi_2') {
+      return { targets: targetIds, redirected: false, taunter: null };
+    }
+    if (actor.mountedOnId) {
+      return { targets: targetIds, redirected: false, taunter: null };
+    }
+    const taunter = getActiveTaunter(actor);
+    if (!taunter) {
+      return { targets: targetIds, redirected: false, taunter: null };
+    }
+
+    if (skill.targetType === 'enemy_single') {
+      if (targetIds.length === 1 && targetIds[0] === taunter.id) {
+        return { targets: targetIds, redirected: false, taunter };
+      }
+      return { targets: [taunter.id], redirected: true, taunter };
+    }
+
+    if (skill.targetType === 'enemy_multi_2') {
+      if (targetIds.includes(taunter.id)) {
+        return { targets: targetIds, redirected: false, taunter };
+      }
+      const enemySide = actor.side === 'blue' ? 'red' : 'blue';
+      const aliveEnemies = getAliveFieldUnits(enemySide);
+      if (aliveEnemies.length <= 1) {
+        return { targets: [taunter.id], redirected: true, taunter };
+      }
+      const otherTarget = targetIds.find((id) => id !== taunter.id && getUnitById(id)?.alive);
+      const newTargets = otherTarget ? [taunter.id, otherTarget] : [taunter.id];
+      return { targets: newTargets, redirected: true, taunter };
+    }
+
+    return { targets: targetIds, redirected: false, taunter: null };
   }
 
   async function executeSingleAction(actor, skill, targetIds) {
