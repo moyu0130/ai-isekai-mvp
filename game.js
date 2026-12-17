@@ -2,11 +2,17 @@
   'use strict';
 
   // =========================================================
-  // 1. 常量与全 8 角色模板定义（严格对照《基础设定 v0.2》）
+  // 1. 常量与全 8 角色模板定义（v0.2.1：含终局防僵局常数与统一术语）
   // =========================================================
   const SETTINGS_STORAGE_KEY = 'ai_isekai_settings_v2';
   const AI_DIFF_STORAGE_KEY = 'ai_isekai_diff_v1';
   const MAX_LOG_ITEMS = 300;
+
+  // P0-01 终局防僵局保障参数
+  const STAGNANT_WARN_THRESHOLD = 3;
+  const STAGNANT_FATIGUE_THRESHOLD = 4;
+  const FATIGUE_START_ROUND = 10;
+  const MAX_ROUNDS = 20;
 
   const AI_DIFFICULTIES = Object.freeze({
     easy: {
@@ -25,13 +31,13 @@
       key: 'hard',
       label: '🔥 困难',
       short: '困难',
-      desc: '精算协同：同阵营伤害账本集火不溢出、绕开格挡/躲闪并派低伤破防、先制嘲讽护核与诅咒集火。'
+      desc: '精算协同：倾向同阵营伤害分配减少溢出、低伤先破防、优先先制嘲讽护核与诅咒集火。'
     },
     master: {
       key: 'master',
       label: '👑 大师',
       short: '大师',
-      desc: '读牌博弈：在精算协同上叠加历史习惯记忆与已交技能追踪，反制骑士孤勇与秒学徒诱发小闪电反噬（绝不偷看暗牌）。'
+      desc: '读牌博弈：在精算协同上叠加历史习惯记忆与已交技能追踪，优先把握必杀并反制骑士孤勇与小闪电（严格遵守暗牌规则）。'
     }
   });
 
@@ -59,7 +65,10 @@
       spd: 5,
       dodge: 0,
       passiveName: '训练',
-      passiveDesc: '每战斗一回合结束，人类士兵的基础攻击 +1',
+      passiveDesc: () =>
+        getActiveSettings().trainingScope === 'human_all'
+          ? '每战斗一回合结束，己方全体人类基础攻击 +1'
+          : '每战斗一回合结束，剑士自身基础攻击 +1',
       skills: [
         {
           id: 'basic_attack',
@@ -109,7 +118,7 @@
       spd: 4,
       dodge: 0,
       passiveName: '坚韧',
-      passiveDesc: '受到的所有单次伤害固定 -1（优先级高于护盾与生命）',
+      passiveDesc: () => '受到的所有单次伤害固定 -1（优先级高于护盾与生命）',
       skills: [
         {
           id: 'basic_attack',
@@ -160,7 +169,7 @@
       spd: 5,
       dodge: 0,
       passiveName: '不靠谱的魔法',
-      passiveDesc: '使用技能时 1/3 不耗攻速、1/3 正常、1/3 失效（消耗技能次数但不消耗攻速）',
+      passiveDesc: () => '使用技能时 1/3 不耗攻速、1/3 正常、1/3 失效（消耗技能次数但不消耗攻速）',
       skills: [
         {
           id: 'basic_attack',
@@ -213,7 +222,7 @@
       spd: 7,
       dodge: 0,
       passiveName: '孤勇',
-      passiveDesc: '己方仅剩骑士 1 人时固有攻/攻速/移速各 +1，且任意攻击命中回血 2（满血 100% 溢出为护盾）',
+      passiveDesc: () => '己方仅剩骑士 1 人时固有攻/攻速/移速各 +1，且任意攻击命中回血 2（满血 100% 溢出为护盾）',
       skills: [
         {
           id: 'basic_attack',
@@ -270,7 +279,7 @@
       spd: 6,
       dodge: 0,
       passiveName: '侵略',
-      passiveDesc: '本回合只要让敌方生命减少，下回合初目标生命上限 -2、自身 +2（多只可叠加）',
+      passiveDesc: () => '本回合只要让敌方生命减少，下回合初目标生命上限 -2、自身 +2（多只可叠加）',
       skills: [
         {
           id: 'basic_attack',
@@ -290,7 +299,7 @@
           apCost: 1,
           limitPerRound: 1,
           targetType: 'self',
-          shortDesc: () => '下一次受击躲避值变为 2（可闪避普通攻击，骑乘中不可用）'
+          shortDesc: () => '下一次受击闪避值变为 2（可闪避普通攻击，骑乘中不可用）'
         },
         {
           id: 'assassinate',
@@ -301,7 +310,7 @@
           targetType: 'enemy_single',
           attackDodge: 2,
           multiplier: 2.0,
-          shortDesc: (u) => `造成 ${fmtNum(u.atk * 2)} (200% 攻击) 伤害，攻击躲闪值 2（可击穿躲闪）`
+          shortDesc: (u) => `造成 ${fmtNum(u.atk * 2)} (200% 攻击) 伤害，命中值 2（可击穿躲闪）`
         }
       ]
     },
@@ -320,7 +329,7 @@
       spd: 5,
       dodge: 0,
       passiveName: '哥布林魔法',
-      passiveDesc: '开局公开标记 1 名敌方角色，其阵亡后下一回合初为我方召唤 1 名「哥布林」',
+      passiveDesc: () => '开局公开标记 1 名敌方角色，其阵亡后下一回合初为我方召唤 1 名「哥布林」',
       skills: [
         {
           id: 'basic_attack',
@@ -343,7 +352,7 @@
           attackDodge: 1,
           multiplier: 2.0,
           shortDesc: (u) =>
-            `造成 ${fmtNum(u.atk * 2)} (200% 攻击) 伤害；本回合内目标后续每受一次命中攻击生命上限 -1（单次最多 -4，多回合可叠加）`
+            `造成 ${fmtNum(u.atk * 2)} (200% 攻击) 伤害；本回合内目标后续每次受命中攻击生命上限 -1（单次最多 -4，多层可叠加）`
         },
         {
           id: 'chaos_magic',
@@ -374,7 +383,7 @@
       spd: 6,
       dodge: 0,
       passiveName: '骑乘',
-      passiveDesc: '第一回合可选 1 名哥布林或哥布林萨满合体（骑手攻速降为 2，伤害/负面全由座狼承担）',
+      passiveDesc: () => '第一回合可选 1 名哥布林或哥布林萨满合体（骑手攻速降为 2，伤害/负面全由座狼承担）',
       skills: [
         {
           id: 'basic_attack',
@@ -426,7 +435,7 @@
       spd: 3,
       dodge: 0,
       passiveName: '吞食',
-      passiveDesc: '回合末可吞食 1 名本回合阵亡的任意阵营角色，获其 50% 生命上限（单次最多 +10）',
+      passiveDesc: () => '回合末可吞食 1 名本回合阵亡的任意阵营角色，获其 50% 生命上限（单次最多 +10）',
       skills: [
         {
           id: 'basic_attack',
@@ -529,14 +538,11 @@
     screen: 'draft',
     mode: 'pve',
     aiDifficulty: loadPersistedAiDifficulty(),
+    pvpDraftStep: 'blue', // PvP 分阶段隔离盲选：'blue' | 'red'
     settings: loadPersistedSettings(),
     draft: {
       blue: ['swordsman', 'shieldbearer', 'mage_apprentice', 'knight'],
       red: ['goblin', 'goblin_shaman', 'wolf', 'ogre']
-    },
-    draftMask: {
-      blue: false,
-      red: false
     },
     battle: null
   };
@@ -545,6 +551,7 @@
   let isStartingBattle = false;
   let activeModalCancelers = [];
   let stepResolveFn = null;
+  let lastFocusedBeforeModal = null;
 
   function registerModalCanceler(fn) {
     activeModalCancelers.push(fn);
@@ -622,20 +629,31 @@
   }
 
   function sleep(ms) {
+    if (ms <= 0) return Promise.resolve();
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  // P1-03：阅读等待时长由播放倍速控制（1×/2×/4×/瞬时），与系统减弱动效解耦
   function getAnimDelay(baseMs) {
-    if (prefersReducedMotion()) return Math.min(80, baseMs);
-    return $('chkFastAnim').checked ? Math.round(baseMs * 0.35) : baseMs;
+    if (state.battle && state.battle.skipCurrentPhaseAnim) return 0;
+    const speedVal = Number($('selPlaySpeed')?.value ?? 1);
+    if (speedVal === 0) return 0;
+    if (speedVal === 4) return Math.round(baseMs * 0.22);
+    if (speedVal === 2) return Math.round(baseMs * 0.5);
+    return baseMs;
   }
 
-  function waitResolutionStep(baseMs, token) {
+  function waitResolutionStep(baseMs, token, stepText = '') {
     if (!isBattleValid(token)) return Promise.resolve();
+    if (state.battle.skipCurrentPhaseAnim) return Promise.resolve();
+
     if ($('chkStepMode').checked) {
       return new Promise((resolve) => {
         const nextBtn = $('btnNextStep');
         nextBtn.classList.remove('hidden');
+        $('playbackStatus').textContent = stepText
+          ? `⏸ ${stepText} · 等待点击「下一步」或按 Enter`
+          : '⏸ 已暂停 · 等待点击「下一步」或按 Enter';
         const finish = () => {
           stepResolveFn = null;
           nextBtn.classList.add('hidden');
@@ -661,6 +679,9 @@
 
   function getUnitById(id) {
     if (!state.battle || !id) return null;
+    if (state.battle.unitMap && state.battle.unitMap.has(id)) {
+      return state.battle.unitMap.get(id);
+    }
     return state.battle.units.find((u) => u.id === id) || null;
   }
 
@@ -732,7 +753,7 @@
     if (unit.mountedOnId && skill.id === 'evade') return false;
     const used = unit.usedSkillsThisRound[skill.id] || 0;
     const limit = getSkillLimit(skill);
-    if (used >= limit) return false;
+    if (limit < 99 && used >= limit) return false;
     return true;
   }
 
@@ -742,17 +763,17 @@
       unit.maxHp = Math.round((unit.maxHp + delta) * 10) / 10;
       unit.hp = Math.round((unit.hp + delta) * 10) / 10;
     } else {
+      const prevHp = unit.hp;
       unit.maxHp = Math.max(0, Math.round((unit.maxHp + delta) * 10) / 10);
       if (unit.hp > unit.maxHp) {
         unit.hp = unit.maxHp;
       }
+      if (state.battle && unit.hp < prevHp) {
+        state.battle.hpLostThisRound = true;
+      }
     }
   }
 
-  /**
-   * 骑士被动「孤勇」动态同步：
-   * 我方场上仅剩骑士 1 个存活单位时激活固有攻/攻速/移速 +1 及命中回血 2（满血溢盾）
-   */
   function refreshLoneHeroStates() {
     if (!state.battle) return;
     ['blue', 'red'].forEach((side) => {
@@ -843,10 +864,43 @@
   }
 
   // =========================================================
-  // 5. 选人界面逻辑 (Draft)
+  // 5. 选人界面逻辑（P0-02 预算强校验 + P1-04 PvP 分阶段隔离盲选）
   // =========================================================
   function calcSideCost(side) {
     return state.draft[side].reduce((sum, key) => sum + UNIT_TEMPLATES[key].cost, 0);
+  }
+
+  function validateDraft(checkSides = ['blue', 'red']) {
+    const maxCost = state.settings.maxCost;
+    const blueCost = calcSideCost('blue');
+    const redCost = calcSideCost('red');
+    const blueOver = Math.max(0, blueCost - maxCost);
+    const redOver = Math.max(0, redCost - maxCost);
+    const emptyBlue = state.draft.blue.length === 0;
+    const emptyRed = state.draft.red.length === 0;
+
+    let valid = true;
+    const issues = [];
+    if (checkSides.includes('blue')) {
+      if (emptyBlue) { valid = false; issues.push('蓝方至少需要 1 名角色'); }
+      if (blueOver > 0) { valid = false; issues.push(`蓝方超出 ${blueOver} 费`); }
+    }
+    if (checkSides.includes('red')) {
+      if (emptyRed) { valid = false; issues.push('红方至少需要 1 名角色'); }
+      if (redOver > 0) { valid = false; issues.push(`红方超出 ${redOver} 费`); }
+    }
+
+    return { valid, blueCost, redCost, blueOver, redOver, emptyBlue, emptyRed, issues };
+  }
+
+  function autoTrimDraftToBudget() {
+    const maxCost = state.settings.maxCost;
+    ['blue', 'red'].forEach((side) => {
+      while (calcSideCost(side) > maxCost && state.draft[side].length > 0) {
+        state.draft[side].pop();
+      }
+    });
+    renderDraft();
   }
 
   function randomizeDraftSide(side) {
@@ -869,10 +923,23 @@
     renderDraft();
   }
 
+  function isPvpIsolatedDraft() {
+    return state.mode === 'pvp' && $('chkPvpBlindDraft').checked;
+  }
+
   function renderDraft() {
     const isPvp = state.mode === 'pvp';
-    const blindOn = isPvp && $('chkPvpBlindDraft').checked;
+    const isolated = isPvpIsolatedDraft();
     const diffInfo = AI_DIFFICULTIES[state.aiDifficulty] || AI_DIFFICULTIES.normal;
+
+    // 编队阶段隐藏战斗专属顶部 pill
+    document.querySelectorAll('.battle-only').forEach((el) => el.classList.add('hidden'));
+    $('fatiguePill').classList.add('hidden');
+    $('phaseStage').textContent = isolated
+      ? state.pvpDraftStep === 'blue'
+        ? '蓝方隔离编队'
+        : '红方隔离编队'
+      : '阵容编排';
 
     $('aiDifficultyBar').classList.toggle('hidden', isPvp);
     $('aiDiffDesc').textContent = diffInfo.desc;
@@ -880,20 +947,40 @@
       btn.classList.toggle('active', btn.dataset.diff === state.aiDifficulty);
     });
 
+    $('pvpBlindDraftWrap').classList.toggle('hidden', !isPvp);
+    $('pvpDraftStageBar').classList.toggle('hidden', !isolated);
+
+    // PvP 分阶段隔离盲选：严格只显示当前操作方，零信息泄露
+    const draftGrid = $('draftGrid');
+    const blueCol = $('draftSideBlue');
+    const redCol = $('draftSideRed');
+    if (isolated) {
+      draftGrid.classList.add('single-side');
+      const isBlueStep = state.pvpDraftStep === 'blue';
+      blueCol.classList.toggle('hidden', !isBlueStep);
+      redCol.classList.toggle('hidden', isBlueStep);
+      $('pvpDraftStageBar').classList.toggle('red-stage', !isBlueStep);
+      $('pvpDraftStageText').textContent = isBlueStep
+        ? '🔵 第 1 步：蓝方独立盲选（红方界面已隐藏，请红方暂时回避）'
+        : '🔴 第 2 步：红方独立盲选（蓝方已锁定且完全隐藏，确认后双方同步揭晓开战）';
+      $('btnPvpBackBlue').classList.toggle('hidden', isBlueStep);
+    } else {
+      draftGrid.classList.remove('single-side');
+      blueCol.classList.remove('hidden');
+      redCol.classList.remove('hidden');
+    }
+
     $('blueMaxCost').textContent = state.settings.maxCost;
     $('redMaxCost').textContent = state.settings.maxCost;
     $('redSideTitle').textContent = isPvp ? '红方阵营（玩家二）' : `敌方 AI 阵容 · ${diffInfo.label}`;
-    $('redSelectedTitle').textContent = isPvp ? '已选出战单位（点击移除）' : '已选对手单位（点击移除）';
+    $('redSelectedTitle').textContent = isPvp ? '当前出战阵容（点击移除）' : '当前对手阵容（点击移除）';
     $('btnRandomRed').textContent = isPvp ? '🎲 随机' : '🎲 随机对手';
-
-    $('pvpBlindDraftWrap').classList.toggle('hidden', !isPvp);
-    $('btnToggleBlueMask').classList.toggle('hidden', !blindOn);
-    $('btnToggleRedMask').classList.toggle('hidden', !blindOn);
 
     ['blue', 'red'].forEach((side) => {
       const cost = calcSideCost(side);
-      const masked = blindOn && state.draftMask[side];
-      $(`${side}Cost`).textContent = masked ? '?' : cost;
+      const isOver = cost > state.settings.maxCost;
+      $(`${side}Cost`).textContent = cost;
+      $(`${side}CostPill`).classList.toggle('over-budget', isOver);
 
       const poolEl = $(`${side}Pool`);
       poolEl.innerHTML = '';
@@ -916,7 +1003,8 @@
             const canAfford = cost + tpl.cost <= state.settings.maxCost;
             card.className = `template-card ${canAfford ? '' : 'unaffordable'}`;
             card.setAttribute('role', 'button');
-            card.setAttribute('tabindex', '0');
+            card.setAttribute('tabindex', canAfford ? '0' : '-1');
+            card.setAttribute('aria-disabled', canAfford ? 'false' : 'true');
 
             card.innerHTML = `
               <div class="template-top">
@@ -925,23 +1013,23 @@
                   <span class="template-tag ${tpl.factionKey === 'goblin' ? 'goblin' : ''}">${tpl.factionTag}</span>
                   <span class="template-role">${tpl.roleTag}</span>
                 </div>
-                <span class="template-cost">${tpl.cost} 费</span>
+                <span class="template-cost">${canAfford ? `+ ${tpl.cost} 费` : `${tpl.cost} 费(余额不足)`}</span>
               </div>
               <div class="template-stats">
-                <span>❤️ ${tpl.maxHp}</span>
-                <span>⚔️ ${tpl.atk}</span>
+                <span>❤️ 生命 ${tpl.maxHp}</span>
+                <span>⚔️ 攻击 ${tpl.atk}</span>
                 <span>⚡ 攻速 ${tpl.maxAp}</span>
                 <span>💨 移速 ${tpl.spd}</span>
               </div>
               <div class="template-skills">
-                <div><strong>被动「${tpl.passiveName}」</strong>：${tpl.passiveDesc}</div>
+                <div><strong>被动「${tpl.passiveName}」</strong>：${tpl.passiveDesc()}</div>
                 <div><strong>技能</strong>：${tpl.skills.filter((s) => s.isSkill).map((s) => s.name).join(' / ')}</div>
               </div>
             `;
 
             const addUnit = () => {
               if (calcSideCost(side) + tpl.cost > state.settings.maxCost) {
-                $('draftTip').textContent = `${side === 'blue' ? '蓝方' : '红方'}费用已达上限 (${state.settings.maxCost} 费)，请先移除已有角色或在「规则设置」提高费用上限。`;
+                $('draftTip').textContent = `${side === 'blue' ? '蓝方' : '红方'}剩余费用不足（上限 ${state.settings.maxCost} 费），请先点击上方已选角色移除，或在「规则设置」提高费用上限。`;
                 return;
               }
               state.draft[side].push(tpl.key);
@@ -962,15 +1050,10 @@
       const selEl = $(`${side}Selected`);
       selEl.innerHTML = '';
 
-      if (masked) {
-        const maskDiv = document.createElement('div');
-        maskDiv.className = 'masked-hint';
-        maskDiv.textContent = `🔒 已隐蔽选中 ${state.draft[side].length} 名单位（点击上方「显示/遮盖」可切换查看）`;
-        selEl.appendChild(maskDiv);
-      } else if (state.draft[side].length === 0) {
+      if (state.draft[side].length === 0) {
         const empty = document.createElement('span');
         empty.className = 'empty-hint';
-        empty.textContent = '尚未选择角色，点击上方角色卡添加';
+        empty.textContent = '尚未选择角色，点击下方角色卡加入阵容';
         selEl.appendChild(empty);
       } else {
         state.draft[side].forEach((key, idx) => {
@@ -978,7 +1061,7 @@
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'selected-chip';
-          chip.innerHTML = `${tpl.avatar} ${tpl.name} #${idx + 1} <span>✕</span>`;
+          chip.innerHTML = `${tpl.avatar} ${tpl.name} #${idx + 1} (${tpl.cost}费) <span>✕</span>`;
           chip.addEventListener('click', () => {
             state.draft[side].splice(idx, 1);
             renderDraft();
@@ -988,22 +1071,109 @@
       }
     });
 
-    const ready = state.draft.blue.length > 0 && state.draft.red.length > 0;
-    $('btnStartBattle').disabled = !ready || isStartingBattle;
-    $('draftTip').textContent = ready
-      ? `蓝方 ${state.draft.blue.length} 人${blindOn && state.draftMask.blue ? '' : ` (${calcSideCost('blue')}费)`} vs 红方 ${state.draft.red.length} 人${blindOn && state.draftMask.red ? '' : ` (${calcSideCost('red')}费)`} · 模式：${isPvp ? '双人暗牌热座 PvP' : `人机 PvE（${diffInfo.label}）`}`
-      : '请确保蓝方与红方各自至少选择 1 名出战角色。';
+    // 统一合法性校验（P0-02）
+    const activeSides = isolated ? [state.pvpDraftStep] : ['blue', 'red'];
+    const check = validateDraft(activeSides);
+    const hasOverBudget = (activeSides.includes('blue') && check.blueOver > 0) || (activeSides.includes('red') && check.redOver > 0);
+
+    $('btnAutoTrimDraft').classList.toggle('hidden', !hasOverBudget);
+    $('btnStartBattle').disabled = !check.valid || isStartingBattle;
+
+    if (isolated && state.pvpDraftStep === 'blue') {
+      $('btnStartBattle').textContent = '🔒 锁定蓝方阵容 → 交由红方';
+    } else if (isolated && state.pvpDraftStep === 'red') {
+      $('btnStartBattle').textContent = '⚔ 锁定红方阵容并开战';
+    } else {
+      $('btnStartBattle').textContent = '⚔ 开启战斗';
+    }
+
+    const tipEl = $('draftTip');
+    if (!check.valid) {
+      tipEl.className = 'draft-tip error-tip';
+      tipEl.textContent = `⚠️ 无法继续：${check.issues.join('，')}（当前上限 ${state.settings.maxCost} 费）。`;
+    } else {
+      tipEl.className = 'draft-tip';
+      if (isolated && state.pvpDraftStep === 'blue') {
+        tipEl.textContent = `蓝方已选 ${state.draft.blue.length} 人 (${check.blueCost}/${state.settings.maxCost} 费)，锁定后将通过幕布交接给红方编队。`;
+      } else if (isolated && state.pvpDraftStep === 'red') {
+        tipEl.textContent = `红方已选 ${state.draft.red.length} 人 (${check.redCost}/${state.settings.maxCost} 费)，锁定后双方阵容同步揭晓开战！`;
+      } else {
+        tipEl.textContent = `蓝方 ${state.draft.blue.length} 人 (${check.blueCost}费) vs 红方 ${state.draft.red.length} 人 (${check.redCost}费) · 模式：${isPvp ? '双人公开编队 PvP' : `人机 PvE（${diffInfo.label}）`}`;
+      }
+    }
+  }
+
+  async function handleStartOrNextDraftStep() {
+    if (isPvpIsolatedDraft() && state.pvpDraftStep === 'blue') {
+      const blueCheck = validateDraft(['blue']);
+      if (!blueCheck.valid) {
+        renderDraft();
+        return;
+      }
+      // 弹出交接幕布，再切换到红方独立盲选
+      await showDraftCurtain(
+        '🔴',
+        '蓝方已完成编队并锁定',
+        '蓝方阵容已隐藏。请交由红方玩家进行独立编队（蓝方请回避），确认后双方同步揭晓！',
+        '我是红方，开始编队'
+      );
+      state.pvpDraftStep = 'red';
+      renderDraft();
+      window.scrollTo?.({ top: 0 });
+      return;
+    }
+
+    const fullCheck = validateDraft(['blue', 'red']);
+    if (!fullCheck.valid) {
+      renderDraft();
+      return;
+    }
+    await startBattle();
+  }
+
+  function showDraftCurtain(icon, title, desc, btnText) {
+    return new Promise((resolve) => {
+      $('curtainIcon').textContent = icon;
+      $('curtainTitle').textContent = title;
+      $('curtainDesc').textContent = desc;
+      $('btnCurtainContinue').textContent = btnText;
+      const modal = $('pvpCurtain');
+      $('btnCurtainContinue').onclick = () => {
+        modal.classList.add('hidden');
+        $('btnCurtainContinue').onclick = null;
+        resolve();
+      };
+      openModalWithFocus(modal, $('btnCurtainContinue'));
+    });
   }
 
   // =========================================================
-  // 6. 战斗初始化、骑乘编组、萨满开局标记与 PvP 幕布
+  // 6. 模态焦点管理与战斗初始化
   // =========================================================
+  function openModalWithFocus(modalEl, preferredFocusEl = null) {
+    lastFocusedBeforeModal = document.activeElement;
+    modalEl.classList.remove('hidden');
+    const target = preferredFocusEl || modalEl.querySelector('button:not(:disabled), select, input');
+    if (target && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
+
+  function closeModalRestoreFocus(modalEl) {
+    modalEl.classList.add('hidden');
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+      try { lastFocusedBeforeModal.focus(); } catch { /* ignore */ }
+    }
+    lastFocusedBeforeModal = null;
+  }
+
   function createUnitInstance(templateKey, side, indexInSide, sameTypeCount, customSuffix = null) {
     const tpl = UNIT_TEMPLATES[templateKey];
     const sideLabel = side === 'blue' ? '蓝' : '红';
     const suffix = customSuffix !== null ? ` ${customSuffix}` : sameTypeCount > 1 ? ` ${indexInSide}` : '';
     return {
       id: `${side}_${templateKey}_${indexInSide}_${battleTokenCounter}_${Math.floor(Math.random() * 1e4)}`,
+      orderIndex: 0,
       templateKey,
       side,
       name: `${sideLabel}·${tpl.name}${suffix}`,
@@ -1031,9 +1201,9 @@
       tauntedById: null,
       windChaserThisRound: false,
       loneHeroActive: false,
-      curses: [], // { remaining: 4, casterId }
+      curses: [],
       confused: false,
-      goblinMarkList: [], // { shamanSide, shamanName }
+      goblinMarkList: [],
       trainingStacks: 0,
       devourStacks: 0,
       aggressionStacks: 0,
@@ -1052,7 +1222,7 @@
       $('confirmDesc').textContent = desc;
       const modal = $('confirmModal');
       const finish = (val) => {
-        modal.classList.add('hidden');
+        closeModalRestoreFocus(modal);
         $('btnConfirmOk').onclick = null;
         $('btnConfirmCancel').onclick = null;
         $('btnConfirmClose').onclick = null;
@@ -1061,8 +1231,7 @@
       $('btnConfirmOk').onclick = () => finish(true);
       $('btnConfirmCancel').onclick = () => finish(false);
       $('btnConfirmClose').onclick = () => finish(false);
-      modal.classList.remove('hidden');
-      $('btnConfirmOk').focus();
+      openModalWithFocus(modal, $('btnConfirmOk'));
     });
   }
 
@@ -1076,7 +1245,7 @@
 
       const modal = $('pvpCurtain');
       const finish = (ok) => {
-        modal.classList.add('hidden');
+        closeModalRestoreFocus(modal);
         $('btnCurtainContinue').onclick = null;
         unregister();
         resolve(ok);
@@ -1088,12 +1257,17 @@
       });
 
       $('btnCurtainContinue').onclick = () => finish(true);
-      modal.classList.remove('hidden');
-      $('btnCurtainContinue').focus();
+      openModalWithFocus(modal, $('btnCurtainContinue'));
     });
   }
 
   async function startBattle() {
+    // P0-02：开战入口强制再次校验费用与合法性，杜绝任何绕过
+    const check = validateDraft(['blue', 'red']);
+    if (!check.valid) {
+      renderDraft();
+      return;
+    }
     if (isStartingBattle) return;
     isStartingBattle = true;
     $('btnStartBattle').disabled = true;
@@ -1112,6 +1286,8 @@
       const diffInfo = AI_DIFFICULTIES[diffSnapshot] || AI_DIFFICULTIES.normal;
 
       const units = [];
+      const unitMap = new Map();
+      let seq = 0;
       ['blue', 'red'].forEach((side) => {
         const counts = {};
         state.draft[side].forEach((k) => {
@@ -1120,7 +1296,10 @@
         const seen = {};
         state.draft[side].forEach((k) => {
           seen[k] = (seen[k] || 0) + 1;
-          units.push(createUnitInstance(k, side, seen[k], counts[k]));
+          const u = createUnitInstance(k, side, seen[k], counts[k]);
+          u.orderIndex = seq++;
+          units.push(u);
+          unitMap.set(u.id, u);
         });
       });
 
@@ -1138,10 +1317,17 @@
           blueTargetHits: {}
         },
         units,
+        unitMap,
         round: 1,
         phase: 1,
+        totalPhaseCount: 0, // P1-05：整场累计轮次，用于严格交替先手
+        hpLostThisRound: false,
+        stagnantRounds: 0,
+        fatigueLevel: 0,
         tieFirstSide: 'blue',
         stage: 'setup_mount',
+        resolvedQueue: [], // P0-03 & P1-02：开牌冻结后的真实执行行动队列
+        skipCurrentPhaseAnim: false,
         actingUnitId: null,
         actingTargetIds: [],
         actingTargetKind: null,
@@ -1150,10 +1336,10 @@
         pendingSkillId: null,
         pendingTargets: [],
         plans: { blue: {}, red: {} },
-        planHistory: [],
+        planUndoStack: [], // P1-01：保存修改前的旧指令快照
         lastPhasePlans: { blue: {}, red: {} },
         pendingLightnings: [],
-        pendingSummons: [], // { side, summonRound, sourceName }
+        pendingSummons: [],
         aggressionRecords: [],
         fallenThisRound: [],
         summonCounter: 0,
@@ -1164,22 +1350,25 @@
       $('blueUnits').innerHTML = '';
       $('redUnits').innerHTML = '';
 
+      document.querySelectorAll('.battle-only').forEach((el) => el.classList.remove('hidden'));
+      $('fatiguePill').classList.add('hidden');
       $('draftPanel').classList.add('hidden');
       $('battleStage').classList.remove('hidden');
       $('timelineBar').classList.remove('hidden');
-      $('seedPill').classList.remove('hidden');
       $('seedValue').textContent = seed.label;
       $('victoryModal').classList.add('hidden');
       $('redFactionTitle').textContent = state.mode === 'pve' ? `红方阵营 (AI · ${diffInfo.short})` : '红方阵营 (玩家二)';
       $('logList').innerHTML = '';
       updateLogCount();
 
+      // P1-09：进入战斗主动滚回顶部，避免保留编队底部滚动位置
+      window.scrollTo?.({ top: 0 });
+
       addLog(
         `⚔ 战斗开始！模式：${state.mode === 'pve' ? `人机 PvE（难度：${diffInfo.label}）` : '双人暗牌 PvP'}｜随机种子 #${seed.label}（取整：${roundingLabel()}）`,
         'system'
       );
 
-      // 开局检查孤勇（例如单骑士阵容）
       refreshLoneHeroStates();
       renderBattle();
 
@@ -1200,7 +1389,9 @@
       await beginPhase(token, false);
     } finally {
       isStartingBattle = false;
-      $('btnStartBattle').disabled = !(state.draft.blue.length > 0 && state.draft.red.length > 0);
+      $('btnStartBattle').disabled = !validateDraft(
+        isPvpIsolatedDraft() ? [state.pvpDraftStep] : ['blue', 'red']
+      ).valid;
     }
   }
 
@@ -1225,7 +1416,7 @@
       rider.mountedOnId = null;
       rider.maxAp = rider.baseMaxAp;
       addLog(
-        `${rider.avatar} ${wolf.name} 倒下，骑手 ${rider.name} 翻身下马作为独立单位继续参战！（攻速上限恢复至 ${rider.maxAp}）`,
+        `${rider.avatar} ${wolf.name} 倒下，骑手 ${rider.name} 翻身下马作为独立单位继续参战！（攻速上限恢复至 ${rider.maxAp}，本轮已锁定行动仍会正常执行）`,
         rider.side
       );
     }
@@ -1234,7 +1425,6 @@
   async function handleFirstRoundSetups(token) {
     let lastHumanSide = null;
 
-    // 1) 座狼第一回合「骑乘」（可选哥布林或哥布林萨满）
     for (const side of ['blue', 'red']) {
       if (!isBattleValid(token)) return lastHumanSide;
       const wolves = getAliveFieldUnits(side).filter((u) => u.templateKey === 'wolf' && !u.riderId);
@@ -1273,7 +1463,6 @@
             if (shaman) {
               applyMount(wolf, shaman);
             } else {
-              // 若无萨满，对面爆发高时才让哥布林上狼保命，否则保留独立哥布林 4 攻速打侵略
               const enemyBurst = getAliveFieldUnits('blue').some((e) =>
                 ['knight', 'ogre', 'swordsman', 'mage_apprentice'].includes(e.templateKey)
               );
@@ -1298,7 +1487,6 @@
       }
     }
 
-    // 2) 哥布林萨满开局被动「哥布林魔法」公开标记敌方目标（含已骑乘的萨满）
     for (const side of ['blue', 'red']) {
       if (!isBattleValid(token)) return lastHumanSide;
       const shamans = getAliveUnits(side).filter((u) => u.templateKey === 'goblin_shaman');
@@ -1328,7 +1516,6 @@
           if (aiDiff === 'easy') {
             target = enemies[Math.floor(battleRand() * enemies.length)];
           } else if (aiDiff === 'hard' || aiDiff === 'master') {
-            // 困难/大师：优先标记最易先手集火击杀的脆皮核心（避开高防盾卫）
             const scoreMark = (e) => {
               let sc = 45 - e.hp;
               if (e.templateKey === 'mage_apprentice' || e.templateKey === 'goblin_shaman') sc += 14;
@@ -1377,7 +1564,7 @@
       list.innerHTML = '';
 
       const finish = (res) => {
-        $('mountModal').classList.add('hidden');
+        closeModalRestoreFocus($('mountModal'));
         $('btnSkipMount').onclick = null;
         unregister();
         resolve(res);
@@ -1405,9 +1592,7 @@
       });
 
       $('btnSkipMount').onclick = () => finish(null);
-      $('mountModal').classList.remove('hidden');
-      const firstBtn = list.querySelector('button');
-      if (firstBtn) firstBtn.focus();
+      openModalWithFocus($('mountModal'), list.querySelector('button'));
     });
   }
 
@@ -1427,7 +1612,7 @@
       list.innerHTML = '';
 
       const finish = (res) => {
-        $('markModal').classList.add('hidden');
+        closeModalRestoreFocus($('markModal'));
         unregister();
         resolve(res);
       };
@@ -1443,7 +1628,7 @@
         btn.innerHTML = `
           <div>
             <strong>${e.avatar} 标记 ${e.name}</strong>
-            <div class="choice-sub">❤️ ${fmtNum(e.hp)}/${fmtNum(e.maxHp)} · ⚔️ 攻 ${fmtNum(e.atk)} · 💨 移速 ${getEffectiveSpd(e)}（敌方知晓被标记）</div>
+            <div class="choice-sub">❤️ 生命 ${fmtNum(e.hp)}/${fmtNum(e.maxHp)} · ⚔️ 攻击 ${fmtNum(e.atk)} · 💨 移速 ${getEffectiveSpd(e)}（敌方知晓被标记）</div>
           </div>
           <span class="choice-cta">选择标记 →</span>
         `;
@@ -1451,9 +1636,7 @@
         list.appendChild(btn);
       });
 
-      $('markModal').classList.remove('hidden');
-      const firstBtn = list.querySelector('button');
-      if (firstBtn) firstBtn.focus();
+      openModalWithFocus($('markModal'), list.querySelector('button'));
     });
   }
 
@@ -1477,7 +1660,7 @@
       list.innerHTML = '';
 
       const finish = (res) => {
-        $('devourModal').classList.add('hidden');
+        closeModalRestoreFocus($('devourModal'));
         $('btnSkipDevour').onclick = null;
         unregister();
         resolve(res);
@@ -1506,9 +1689,7 @@
       });
 
       $('btnSkipDevour').onclick = () => finish(null);
-      $('devourModal').classList.remove('hidden');
-      const firstBtn = list.querySelector('button');
-      if (firstBtn) firstBtn.focus();
+      openModalWithFocus($('devourModal'), list.querySelector('button'));
     });
   }
 
@@ -1519,11 +1700,12 @@
     return '保留小数';
   }
 
-  function computeTieBreakerSide(round, phase) {
+  // P1-05：按整场累计轮次严格交替先手，消除跨回合连续同方先手
+  function computeTieBreakerSide(totalPhaseCount) {
     const tb = getActiveSettings().tieBreaker;
     if (tb === 'blue') return 'blue';
     if (tb === 'random') return battleRand() < 0.5 ? 'blue' : 'red';
-    return (round + phase) % 2 === 0 ? 'blue' : 'red';
+    return totalPhaseCount % 2 === 1 ? 'blue' : 'red';
   }
 
   function getSortedTurnOrder(fieldUnitsList) {
@@ -1532,11 +1714,10 @@
       const spdDiff = getEffectiveSpd(b) - getEffectiveSpd(a);
       if (spdDiff !== 0) return spdDiff;
       if (a.side !== b.side) return a.side === firstSide ? -1 : 1;
-      return state.battle.units.indexOf(a) - state.battle.units.indexOf(b);
+      return a.orderIndex - b.orderIndex;
     });
   }
 
-  // 自动为处于「混乱」状态的单位填入不可更改的混乱行动计划
   function autoFillConfusedActors(side) {
     const b = state.battle;
     getRequiredPlanActors(side).forEach((u) => {
@@ -1566,9 +1747,12 @@
   async function beginPhase(token, needPvpBlueCurtain = true) {
     if (!isBattleValid(token)) return;
     const b = state.battle;
-    b.tieFirstSide = computeTieBreakerSide(b.round, b.phase);
+    b.totalPhaseCount += 1;
+    b.tieFirstSide = computeTieBreakerSide(b.totalPhaseCount);
     b.plans = { blue: {}, red: {} };
-    b.planHistory = [];
+    b.planUndoStack = [];
+    b.resolvedQueue = [];
+    b.skipCurrentPhaseAnim = false;
     b.actingUnitId = null;
     b.actingTargetIds = [];
     b.actingTargetKind = null;
@@ -1585,7 +1769,7 @@
     }
 
     addLog(
-      `━━ 第 ${b.round} 回合 · 第 ${b.phase} 轮开始（同移速先手：${b.tieFirstSide === 'blue' ? '蓝方' : '红方'}）━━`,
+      `━━ 第 ${b.round} 回合 · 第 ${b.phase} 轮开始（累计第 ${b.totalPhaseCount} 轮 · 同速先手：${b.tieFirstSide === 'blue' ? '蓝方' : '红方'}）━━`,
       'round'
     );
 
@@ -1634,7 +1818,7 @@
   }
 
   // =========================================================
-  // 7. 玩家指令编排、撤销、沿用上轮与嘲讽合法性校验
+  // 7. 玩家指令编排（P1-01 编辑态隔离 + 恢复原指令撤销 + P1-07 智能普攻补全）
   // =========================================================
   function getCurrentPlanningSide() {
     if (!state.battle) return null;
@@ -1703,6 +1887,13 @@
     renderBattle();
   }
 
+  function cancelPendingSkill() {
+    if (!state.battle || !state.battle.pendingSkillId) return;
+    state.battle.pendingSkillId = null;
+    state.battle.pendingTargets = [];
+    renderBattle();
+  }
+
   function handleUnitCardClick(clickedCardId) {
     const b = state.battle;
     const side = getCurrentPlanningSide();
@@ -1765,14 +1956,20 @@
     renderBattle();
   }
 
+  function clonePlan(plan) {
+    if (!plan) return null;
+    return { unitId: plan.unitId, skillId: plan.skillId, targets: [...plan.targets] };
+  }
+
   function commitUnitPlan(actor, skillId, targetIds) {
     const b = state.battle;
+    const prevPlan = clonePlan(b.plans[actor.side][actor.id]);
+    b.planUndoStack.push({ side: actor.side, unitId: actor.id, prevPlan });
     b.plans[actor.side][actor.id] = {
       unitId: actor.id,
       skillId,
-      targets: targetIds
+      targets: [...targetIds]
     };
-    b.planHistory.push({ side: actor.side, unitId: actor.id });
     b.pendingSkillId = null;
     b.pendingTargets = [];
 
@@ -1794,15 +1991,20 @@
     renderBattle();
   }
 
+  // P1-01：撤销恢复上一条完整指令快照（若原为未设置则清空）
   function undoLastPlan() {
     const b = state.battle;
     const side = getCurrentPlanningSide();
     if (!side) return;
-    while (b.planHistory.length > 0) {
-      const last = b.planHistory.pop();
-      const u = getUnitById(last.unitId);
-      if (last.side === side && b.plans[side][last.unitId] && u && !u.confused) {
-        delete b.plans[side][last.unitId];
+    while (b.planUndoStack.length > 0) {
+      const entry = b.planUndoStack.pop();
+      const u = getUnitById(entry.unitId);
+      if (entry.side === side && u && !u.confused) {
+        if (entry.prevPlan) {
+          b.plans[side][entry.unitId] = clonePlan(entry.prevPlan);
+        } else {
+          delete b.plans[side][entry.unitId];
+        }
         if (u.alive && u.ap > 0) {
           b.selectedActorId = u.id;
           b.selectedCardId = u.mountedOnId ? u.mountedOnId : u.id;
@@ -1834,9 +2036,10 @@
       const legal = getLegalTargetsForSkill(u, skill, []);
       if (legal.length === 0) return;
 
+      const prevPlan = clonePlan(b.plans[side][u.id]);
       if (skill.targetType === 'self') {
+        b.planUndoStack.push({ side, unitId: u.id, prevPlan });
         b.plans[side][u.id] = { unitId: u.id, skillId: skill.id, targets: [u.id] };
-        b.planHistory.push({ side, unitId: u.id });
         return;
       }
 
@@ -1850,13 +2053,13 @@
           if (!picked.includes(cand)) picked.push(cand);
         }
         if (picked.length > 0) {
+          b.planUndoStack.push({ side, unitId: u.id, prevPlan });
           b.plans[side][u.id] = { unitId: u.id, skillId: skill.id, targets: picked.slice(0, need) };
-          b.planHistory.push({ side, unitId: u.id });
         }
       } else {
         const chosen = validPrevTargets[0] || legal[0];
+        b.planUndoStack.push({ side, unitId: u.id, prevPlan });
         b.plans[side][u.id] = { unitId: u.id, skillId: skill.id, targets: [chosen] };
-        b.planHistory.push({ side, unitId: u.id });
       }
     });
 
@@ -1866,24 +2069,54 @@
     renderBattle();
   }
 
+  // P1-07：智能普攻补全（估算已有队友伤害，避免把 12 只普攻全砸在第一个快死的目标上）
   function autoFillBasicAttacks() {
     const b = state.battle;
     const side = getCurrentPlanningSide();
     if (!side) return;
 
+    const estDmg = {};
+    // 统计己方已编排攻击的预估伤害
+    Object.values(b.plans[side]).forEach((plan) => {
+      const actor = getUnitById(plan.unitId);
+      if (!actor || plan.skillId === 'confused_attack') return;
+      const sk = getSkillDef(actor, plan.skillId);
+      if (!sk || !sk.multiplier) return;
+      plan.targets.forEach((tid) => {
+        const t = getUnitById(tid);
+        if (t && t.side !== side) {
+          estDmg[tid] = (estDmg[tid] || 0) + aiEstimateDamage(actor, t, sk.multiplier, sk.attackDodge ?? 1, false);
+        }
+      });
+    });
+
     getRequiredPlanActors(side).forEach((u) => {
       if (b.plans[side][u.id] || u.confused) return;
       const basic = getSkillDef(u, 'basic_attack');
-      const legal = getLegalTargetsForSkill(u, basic, []);
-      if (legal.length > 0) {
-        b.plans[side][u.id] = {
-          unitId: u.id,
-          skillId: 'basic_attack',
-          targets: [legal[0]]
-        };
-        b.planHistory.push({ side, unitId: u.id });
-      }
+      const legalIds = getLegalTargetsForSkill(u, basic, []);
+      const legalEnemies = legalIds.map(getUnitById).filter(Boolean);
+      if (legalEnemies.length === 0) return;
+
+      // 优先选择尚未被队友预估击杀、且剩余有效生命最低的敌人
+      const sorted = [...legalEnemies].sort((a, c) => {
+        const remA = a.hp + a.shield - (estDmg[a.id] || 0);
+        const remC = c.hp + c.shield - (estDmg[c.id] || 0);
+        const deadA = remA <= 0 ? 1 : 0;
+        const deadC = remC <= 0 ? 1 : 0;
+        if (deadA !== deadC) return deadA - deadC;
+        return remA - remC;
+      });
+      const chosen = sorted[0];
+      estDmg[chosen.id] = (estDmg[chosen.id] || 0) + aiEstimateDamage(u, chosen, 1.0, 1, false);
+
+      b.planUndoStack.push({ side, unitId: u.id, prevPlan: null });
+      b.plans[side][u.id] = {
+        unitId: u.id,
+        skillId: 'basic_attack',
+        targets: [chosen.id]
+      };
     });
+
     b.pendingSkillId = null;
     b.pendingTargets = [];
     renderBattle();
@@ -1894,7 +2127,7 @@
     const side = getCurrentPlanningSide();
     if (!side) return;
     b.plans[side] = {};
-    b.planHistory = b.planHistory.filter((h) => h.side !== side);
+    b.planUndoStack = b.planUndoStack.filter((h) => h.side !== side);
     autoFillConfusedActors(side);
     b.pendingSkillId = null;
     b.pendingTargets = [];
@@ -1905,7 +2138,8 @@
   async function handleCommitSide() {
     const b = state.battle;
     const side = getCurrentPlanningSide();
-    if (!b || !side) return;
+    // P1-01：若正在编辑待选目标，禁止误锁定旧指令
+    if (!b || !side || b.pendingSkillId) return;
 
     const token = b.token;
     const required = getRequiredPlanActors(side);
@@ -1948,7 +2182,7 @@
   }
 
   // =========================================================
-  // 8. 全 8 角色四档难度 AI 决策（轻松 / 标准 / 困难 / 大师 · 绝不偷看暗牌）
+  // 8. 全 8 角色四档难度 AI 决策（修复必杀判断、破盾顺序、僵局破冰与侵略历史）
   // =========================================================
   function aiEstimateDamage(attacker, target, mult, attackDodge = 1, ignoreBlock = false) {
     if (attackDodge < getEffectiveDodge(target)) return 0;
@@ -1996,7 +2230,6 @@
         (s) => s.isSkill && canUseSkill(u, s)
       );
 
-      // 轻松难度：约 60% 概率只用普攻且目标随机；40% 概率随机丢一个可用技能
       if (usableSkills.length === 0 || battleRand() < 0.6) {
         const randEnemy = legalEnemies[Math.floor(battleRand() * legalEnemies.length)];
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [randEnemy.id] };
@@ -2032,18 +2265,21 @@
     const alliesField = getAliveFieldUnits('red');
     const blueAllAlive = getAliveUnits('blue');
     const blueHasBurst = hasUnspentEnemyBurst(enemies);
+    const inStalemate = b.stagnantRounds >= 2;
     const blueAggroRate =
       b.aiMemory && b.aiMemory.bluePhase1Checks > 0
         ? b.aiMemory.bluePhase1Bursts / b.aiMemory.bluePhase1Checks
         : 0.6;
 
-    // 同阵营协同共享账本（规则允许同阵营彼此知晓）
     const plannedDmg = {};
     const plannedBlockBroken = new Set();
     const plannedCursed = new Set();
     const plannedConfused = new Set();
     const plannedShielded = new Set();
-    const plannedAggressionHit = new Set();
+    // 同步本回合实际已经触发过的哥布林侵略记录
+    const plannedAggressionHit = new Set(
+      (b.aggressionRecords || []).map((r) => `${r.goblinId}::${r.targetId}`)
+    );
     let teamPlannedTaunt = false;
 
     const getRemEffHp = (e) => Math.max(0, e.hp + e.shield - (plannedDmg[e.id] || 0));
@@ -2053,53 +2289,33 @@
 
     const scoreTarget = (e, attacker, isHeavyNuke = false, attackDodge = 1) => {
       const remHp = getRemEffHp(e);
-      if (remHp <= 0) return -500; // 队友已足够斩杀，避免溢出浪费
+      if (remHp <= 0) return -500;
 
       let sc = 40 - remHp * 0.9;
       if (remHp <= 10) sc += 22;
-
-      // 哥布林魔法标记目标：杀掉下回合免费多一只哥布林
-      if (e.goblinMarkList && e.goblinMarkList.some((m) => m.shamanSide === 'red')) {
-        sc += 36;
-      }
-
-      // 已被诅咒或本轮将挂诅咒：多段打击赚满 -4 上限
-      if (e.curses.length > 0 || plannedCursed.has(e.id)) {
-        sc += 24;
-      }
-
-      // 威胁值加权
+      if (e.goblinMarkList && e.goblinMarkList.some((m) => m.shamanSide === 'red')) sc += 36;
+      if (e.curses.length > 0 || plannedCursed.has(e.id)) sc += 24;
       sc += e.atk * Math.max(1, e.ap) * 1.5;
 
-      // 防御态规避/破防逻辑
       const blockUp = e.blockActive && !plannedBlockBroken.has(e.id);
-      if (blockUp) {
-        sc += isHeavyNuke ? -90 : 8; // 重击严禁撞格挡；低伤单位可帮队友破格挡
-      }
-      if (getEffectiveDodge(e) >= 2) {
-        sc += attackDodge >= 2 ? 42 : -120; // 暗杀专破躲闪，普攻/重击绝不撞躲闪
-      }
+      if (blockUp) sc += isHeavyNuke ? -90 : 8;
+      if (getEffectiveDodge(e) >= 2) sc += attackDodge >= 2 ? 42 : -120;
 
-      // 大师级专属策略（完全基于公开信息）
       if (isMaster) {
-        // 1) 反制小闪电：敌方魔法学徒正在引导劈红方的小闪电 -> 集火秒学徒诱发蓝方反噬！
         const hasLiveLightning = b.pendingLightnings.some(
           (l) => l.casterId === e.id && l.triggerRound === b.round + 1
         );
         if (hasLiveLightning) sc += 95;
 
-        // 2) 反制骑士「孤勇」：敌方仅剩骑士 + 1 队友时，绝不先杀队友养大骑士，优先集火骑士！
         const blueHasKnight = blueAllAlive.some((u) => u.templateKey === 'knight');
         if (blueHasKnight && blueAllAlive.length === 2) {
           if (e.templateKey === 'knight') sc += 75;
           else sc -= 55;
         }
       }
-
       return sc;
     };
 
-    // 规划优先级：盾卫/萨满/哥布林（控场与破防）→ 座狼/魔法学徒 → 剑士/骑士/食人魔（大招收割）
     const roleOrder = {
       shieldbearer: 1,
       goblin_shaman: 2,
@@ -2124,27 +2340,39 @@
       const legalEnemies = getLegalTargetsForSkill(u, basic, []).map(getUnitById).filter(Boolean);
       if (legalEnemies.length === 0) return;
 
-      // 1) 盾卫：优先先制嘲讽吸收敌方未交爆发，或精准守卫最易被集火的残血核心
+      // 最高优先级通用斩杀：若仅剩最后 1 名敌人且当前单位能直接单杀终结战局，立刻斩杀！
+      if (enemies.length === 1) {
+        const lastEnemy = legalEnemies[0];
+        if (lastEnemy && getRemEffHp(lastEnemy) > 0) {
+          const attackSkills = UNIT_TEMPLATES[u.templateKey].skills
+            .filter((sk) => sk.targetType === 'enemy_single' && sk.multiplier && canUseSkill(u, sk))
+            .sort((a, c) => a.multiplier - c.multiplier); // 能用普攻收就不交大招，普攻不够再交爆发
+          const killerSkill = attackSkills.find((sk) => {
+            const dmg = aiEstimateDamage(u, lastEnemy, sk.multiplier, sk.attackDodge ?? 1, plannedBlockBroken.has(lastEnemy.id));
+            return dmg >= getRemEffHp(lastEnemy);
+          });
+          if (killerSkill) {
+            const dmg = aiEstimateDamage(u, lastEnemy, killerSkill.multiplier, killerSkill.attackDodge ?? 1, plannedBlockBroken.has(lastEnemy.id));
+            if (lastEnemy.blockActive) plannedBlockBroken.add(lastEnemy.id);
+            addPlannedDmg(lastEnemy, dmg);
+            b.plans.red[u.id] = { unitId: u.id, skillId: killerSkill.id, targets: [lastEnemy.id] };
+            return;
+          }
+        }
+      }
+
+      // 1) 盾卫
       if (u.templateKey === 'shieldbearer') {
         const taunt = getSkillDef(u, 'taunt');
         const guard = getSkillDef(u, 'guard');
 
-        // 若敌方仍有高爆发未交且本轮还没人嘲讽，先制嘲讽锁死两大威胁（同时可破剑士格挡！）
-        if (canUseSkill(u, taunt) && !teamPlannedTaunt && (blueHasBurst || (b.phase === 1 && enemies.length >= 2))) {
+        if (canUseSkill(u, taunt) && !teamPlannedTaunt && !inStalemate && (blueHasBurst || (b.phase === 1 && enemies.length >= 2))) {
           const picked = [];
           const taunter = getActiveTaunter(u);
           if (taunter) picked.push(taunter.id);
           const threatSorted = [...enemies].sort((a, c) => {
-            const sA =
-              (a.confused ? -40 : 0) +
-              a.atk * Math.max(1, a.ap) * 2 +
-              (a.templateKey === 'knight' || a.templateKey === 'ogre' || a.templateKey === 'swordsman' ? 14 : 0) +
-              (a.blockActive ? 10 : 0);
-            const sC =
-              (c.confused ? -40 : 0) +
-              c.atk * Math.max(1, c.ap) * 2 +
-              (c.templateKey === 'knight' || c.templateKey === 'ogre' || c.templateKey === 'swordsman' ? 14 : 0) +
-              (c.blockActive ? 10 : 0);
+            const sA = (a.confused ? -40 : 0) + a.atk * Math.max(1, a.ap) * 2 + (a.blockActive ? 10 : 0);
+            const sC = (c.confused ? -40 : 0) + c.atk * Math.max(1, c.ap) * 2 + (c.blockActive ? 10 : 0);
             return sC - sA;
           });
           for (const e of threatSorted) {
@@ -2152,17 +2380,19 @@
             if (!picked.includes(e.id)) picked.push(e.id);
           }
           teamPlannedTaunt = true;
+          // 修正：先按当前是否格挡计算嘲讽伤害，再标记破格挡
           picked.forEach((eid) => {
             const e = getUnitById(eid);
             if (!e) return;
+            const dmg = aiEstimateDamage(u, e, 0.5, 1, plannedBlockBroken.has(e.id));
+            addPlannedDmg(e, dmg);
             if (e.blockActive) plannedBlockBroken.add(e.id);
-            addPlannedDmg(e, aiEstimateDamage(u, e, 0.5, 1, plannedBlockBroken.has(e.id)));
           });
           b.plans.red[u.id] = { unitId: u.id, skillId: 'taunt', targets: picked };
           return;
         }
 
-        if (canUseSkill(u, guard)) {
+        if (canUseSkill(u, guard) && !inStalemate) {
           const hitsMap = (b.aiMemory && b.aiMemory.blueTargetHits) || {};
           const needGuard = [...alliesField]
             .filter((a) => !plannedShielded.has(a.id))
@@ -2187,13 +2417,14 @@
         }
 
         const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        const dmg = aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id));
         if (t.blockActive) plannedBlockBroken.add(t.id);
-        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1));
+        addPlannedDmg(t, dmg);
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
 
-      // 2) 哥布林萨满：混乱点名高攻核 / 诅咒贴给己方集火目标打满 -4 上限
+      // 2) 哥布林萨满
       if (u.templateKey === 'goblin_shaman') {
         const chaos = getSkillDef(u, 'chaos_magic');
         const curse = getSkillDef(u, 'curse_magic');
@@ -2208,8 +2439,9 @@
             })[0];
           if (chaosTarget && (chaosTarget.atk >= 4 || b.phase === 1 || isMaster)) {
             plannedConfused.add(chaosTarget.id);
+            const dmg = aiEstimateDamage(u, chaosTarget, 1.0, 1, plannedBlockBroken.has(chaosTarget.id));
             if (chaosTarget.blockActive) plannedBlockBroken.add(chaosTarget.id);
-            addPlannedDmg(chaosTarget, aiEstimateDamage(u, chaosTarget, 1.0, 1));
+            addPlannedDmg(chaosTarget, dmg);
             b.plans.red[u.id] = { unitId: u.id, skillId: 'chaos_magic', targets: [chaosTarget.id] };
             return;
           }
@@ -2221,26 +2453,27 @@
             .sort((a, c) => scoreTarget(c, u, false) + c.maxHp * 0.4 - (scoreTarget(a, u, false) + a.maxHp * 0.4))[0];
           if (curseTarget) {
             plannedCursed.add(curseTarget.id);
+            const dmg = aiEstimateDamage(u, curseTarget, 2.0, 1, plannedBlockBroken.has(curseTarget.id));
             if (curseTarget.blockActive) plannedBlockBroken.add(curseTarget.id);
-            addPlannedDmg(curseTarget, aiEstimateDamage(u, curseTarget, 2.0, 1));
+            addPlannedDmg(curseTarget, dmg);
             b.plans.red[u.id] = { unitId: u.id, skillId: 'curse_magic', targets: [curseTarget.id] };
             return;
           }
         }
 
         const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        const dmg = aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id));
         if (t.blockActive) plannedBlockBroken.add(t.id);
-        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1));
+        addPlannedDmg(t, dmg);
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
 
-      // 3) 哥布林：精准躲闪大招 / 暗杀破闪与收割 / 普攻破格挡与分散叠侵略
+      // 3) 哥布林
       if (u.templateKey === 'goblin') {
         const evade = getSkillDef(u, 'evade');
         const assassinate = getSkillDef(u, 'assassinate');
 
-        // 仅在对手仍有未交爆发且自己未受保护/血量危险时精准躲闪
         const shouldEvade =
           canUseSkill(u, evade) &&
           !u.mountedOnId &&
@@ -2253,17 +2486,16 @@
           return;
         }
 
-        // 优先用廉价普攻帮队友打掉蓝方格挡（不浪费暗杀）
         const blockingEnemy = legalEnemies.find((e) => e.blockActive && !plannedBlockBroken.has(e.id));
         if (blockingEnemy && aiActors.length >= 2) {
+          const dmg = aiEstimateDamage(u, blockingEnemy, 1.0, 1, false);
           plannedBlockBroken.add(blockingEnemy.id);
-          addPlannedDmg(blockingEnemy, aiEstimateDamage(u, blockingEnemy, 1.0, 1));
+          addPlannedDmg(blockingEnemy, dmg);
           b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [blockingEnemy.id] };
           return;
         }
 
         if (canUseSkill(u, assassinate)) {
-          // 优先用暗杀(躲闪值2)打躲闪态敌人或高优先级集火目标
           const t = [...legalEnemies].sort(
             (a, c) => scoreTarget(c, u, false, 2) - scoreTarget(a, u, false, 2)
           )[0];
@@ -2274,7 +2506,6 @@
           return;
         }
 
-        // 普攻：优先打本回合尚未触发侵略且无护盾的目标，同时兼顾集火
         const t = [...legalEnemies].sort((a, c) => {
           const aggA = a.shield === 0 && !plannedAggressionHit.has(`${u.id}::${a.id}`) ? 16 : 0;
           const aggC = c.shield === 0 && !plannedAggressionHit.has(`${u.id}::${c.id}`) ? 16 : 0;
@@ -2287,7 +2518,7 @@
         return;
       }
 
-      // 4) 座狼：精准找残血吃 250% 嗜血 / 第 2 轮为抢先手开冲锋
+      // 4) 座狼
       if (u.templateKey === 'wolf') {
         const blood = getSkillDef(u, 'bloodthirst');
         const charge = getSkillDef(u, 'charge');
@@ -2308,7 +2539,6 @@
           }
         }
 
-        // 若敌方有骑士(速7)或高速单位，且当前已无嗜血，开冲锋下回合 9 速先手压制
         const enemyFasterOrEqual = enemies.some((e) => getEffectiveSpd(e) >= getEffectiveSpd(u));
         if (canUseSkill(u, charge) && !u.chargeNextRound && enemyFasterOrEqual && b.phase >= 2) {
           b.plans.red[u.id] = { unitId: u.id, skillId: 'charge', targets: [u.id] };
@@ -2321,13 +2551,12 @@
         return;
       }
 
-      // 5) 魔法学徒：防反噬精准挂小闪电（专劈血厚核心）/ 魔法球精准减速高速核
+      // 5) 魔法学徒
       if (u.templateKey === 'mage_apprentice') {
         const lightning = getSkillDef(u, 'mini_lightning');
         const ball = getSkillDef(u, 'magic_ball');
 
         if (canUseSkill(u, lightning) && u.hp >= 11) {
-          // 只劈本回合极不可能被己方打死的高血量高威胁目标，杜绝反噬
           const safeHighValue = [...legalEnemies]
             .filter((e) => getRemEffHp(e) >= 14 && getEffectiveDodge(e) <= 1)
             .sort((a, c) => c.atk * c.maxAp + c.hp * 0.5 - (a.atk * a.maxAp + a.hp * 0.5))[0];
@@ -2354,12 +2583,11 @@
         return;
       }
 
-      // 6) 剑士：精准算斩杀 / 只在对手真有未交大招时读牌格挡 / 绝不拿重击撞格挡或躲闪
+      // 6) 剑士
       if (u.templateKey === 'swordsman') {
         const heavy = getSkillDef(u, 'heavy_strike');
         const block = getSkillDef(u, 'block');
 
-        // 优先斩杀（含队友已铺垫的伤害）
         if (canUseSkill(u, heavy)) {
           const lethal = [...legalEnemies]
             .filter((e) => getRemEffHp(e) > 0)
@@ -2374,7 +2602,6 @@
           }
         }
 
-        // 大师/困难：追踪对手未交爆发才开格挡（对方技能交完绝不空格挡！）
         const blockChance = isMaster ? (blueAggroRate >= 0.5 ? 0.55 : 0.35) : 0.35;
         if (
           canUseSkill(u, block) &&
@@ -2399,25 +2626,25 @@
         }
 
         const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        const dmg = aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id));
         if (t.blockActive) plannedBlockBroken.add(t.id);
-        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        addPlannedDmg(t, dmg);
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
 
-      // 7) 骑士：精算「追击」连斩线，无法立刻连斩且有剩余攻速时先开「逐风」
+      // 7) 骑士（修复 P1-11：只要追击能立刻斩杀任意高价值或先手威胁目标，不再额外要求逐风或人数条件）
       if (u.templateKey === 'knight') {
         const wind = getSkillDef(u, 'wind_chaser');
         const pursuit = getSkillDef(u, 'pursuit');
         const slowerEnemies = legalEnemies.filter((e) => getEffectiveSpd(e) < getEffectiveSpd(u));
 
-        // 若此刻直接用追击就能斩杀一个高价值目标并触发 2 段连斩，立刻斩杀！
         if (canUseSkill(u, pursuit)) {
           const instantKill = [...legalEnemies]
             .filter((e) => getRemEffHp(e) > 0 && getEffectiveDodge(e) <= 1 && (!e.blockActive || plannedBlockBroken.has(e.id)))
             .sort((a, c) => scoreTarget(c, u, true) - scoreTarget(a, u, true))
             .find((e) => aiEstimateDamage(u, e, 3.0, 1, plannedBlockBroken.has(e.id)) >= getRemEffHp(e));
-          if (instantKill && (u.windChaserThisRound || enemies.length >= 2)) {
+          if (instantKill) {
             addPlannedDmg(instantKill, aiEstimateDamage(u, instantKill, 3.0, 1, plannedBlockBroken.has(instantKill.id)));
             b.plans.red[u.id] = { unitId: u.id, skillId: 'pursuit', targets: [instantKill.id] };
             return;
@@ -2446,7 +2673,7 @@
         return;
       }
 
-      // 8) 食人魔：重击绝不撞躲闪/格挡，精准斩杀或打残高威胁目标（配合回合末吞食！）
+      // 8) 食人魔
       if (u.templateKey === 'ogre') {
         const smash = getSkillDef(u, 'ogre_smash');
         if (canUseSkill(u, smash)) {
@@ -2489,8 +2716,9 @@
       return;
     }
 
-    // 默认「标准 (normal)」战术 AI
+    // 标准 (normal) AI
     const shieldedThisPhase = new Set();
+    const estDmg = {};
 
     aiActors.forEach((u) => {
       if (u.confused) {
@@ -2502,6 +2730,14 @@
       const legalEnemies = getLegalTargetsForSkill(u, basic, []).map(getUnitById).filter(Boolean);
       if (legalEnemies.length === 0) return;
 
+      const pickSmartEnemy = () =>
+        [...legalEnemies].sort((a, c) => {
+          const remA = a.hp + a.shield - (estDmg[a.id] || 0);
+          const remC = c.hp + c.shield - (estDmg[c.id] || 0);
+          if ((remA <= 0) !== (remC <= 0)) return remA <= 0 ? 1 : -1;
+          return remA - remC;
+        })[0];
+
       if (u.templateKey === 'swordsman') {
         const heavy = getSkillDef(u, 'heavy_strike');
         const block = getSkillDef(u, 'block');
@@ -2512,6 +2748,7 @@
             return !e.blockActive && getEffectiveDodge(e) <= 1 && eff >= e.hp + e.shield;
           });
           if (lethal) {
+            estDmg[lethal.id] = (estDmg[lethal.id] || 0) + u.atk * 3;
             b.plans.red[u.id] = { unitId: u.id, skillId: 'heavy_strike', targets: [lethal.id] };
             return;
           }
@@ -2525,10 +2762,12 @@
         }
         if (canUseSkill(u, heavy) && battleRand() < 0.72) {
           const t = [...legalEnemies].sort((a, c) => (a.blockActive ? 50 : 0) + a.hp - ((c.blockActive ? 50 : 0) + c.hp))[0];
+          estDmg[t.id] = (estDmg[t.id] || 0) + u.atk * 3;
           b.plans.red[u.id] = { unitId: u.id, skillId: 'heavy_strike', targets: [t.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp + a.shield - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2537,7 +2776,7 @@
         const guard = getSkillDef(u, 'guard');
         const taunt = getSkillDef(u, 'taunt');
         const allies = getAliveFieldUnits('red');
-        if (canUseSkill(u, guard)) {
+        if (canUseSkill(u, guard) && b.stagnantRounds < 2) {
           const endangered = [...allies]
             .filter((a) => !shieldedThisPhase.has(a.id))
             .sort((a, c) => a.hp / a.maxHp - c.hp / c.maxHp)[0];
@@ -2559,7 +2798,8 @@
           b.plans.red[u.id] = { unitId: u.id, skillId: 'taunt', targets: picked };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp - c.hp)[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2576,10 +2816,12 @@
         }
         if (canUseSkill(u, ball) && battleRand() < 0.72) {
           const fast = [...legalEnemies].sort((a, c) => getEffectiveSpd(c) - getEffectiveSpd(a))[0];
+          estDmg[fast.id] = (estDmg[fast.id] || 0) + u.atk * 2;
           b.plans.red[u.id] = { unitId: u.id, skillId: 'magic_ball', targets: [fast.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp + a.shield - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2588,22 +2830,26 @@
         const wind = getSkillDef(u, 'wind_chaser');
         const pursuit = getSkillDef(u, 'pursuit');
         const slowerEnemies = legalEnemies.filter((e) => getEffectiveSpd(e) < getEffectiveSpd(u));
-        // 若还能在后续轮次输出且存在更慢敌人，先手开逐风放大追击伤害
+        if (canUseSkill(u, pursuit)) {
+          const killable = legalEnemies.find((e) => aiEstimateDamage(u, e, 3.0, 1, false) >= e.hp + e.shield);
+          if (killable) {
+            estDmg[killable.id] = (estDmg[killable.id] || 0) + u.atk * 3;
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'pursuit', targets: [killable.id] };
+            return;
+          }
+        }
         if (canUseSkill(u, wind) && !u.windChaserThisRound && u.ap >= 2 && slowerEnemies.length > 0) {
           b.plans.red[u.id] = { unitId: u.id, skillId: 'wind_chaser', targets: [u.id] };
           return;
         }
         if (canUseSkill(u, pursuit)) {
-          // 优先挑能被追击一刀斩杀的目标触发连斩
-          const killable = legalEnemies.find((e) => {
-            const base = u.atk + (u.windChaserThisRound && getEffectiveSpd(e) < getEffectiveSpd(u) ? 2 : 0);
-            return !e.blockActive && getEffectiveDodge(e) <= 1 && base * 3 >= e.hp + e.shield;
-          });
-          const t = killable || [...legalEnemies].sort((a, c) => (a.hp + a.shield) - (c.hp + c.shield))[0];
+          const t = pickSmartEnemy();
+          estDmg[t.id] = (estDmg[t.id] || 0) + u.atk * 3;
           b.plans.red[u.id] = { unitId: u.id, skillId: 'pursuit', targets: [t.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => (a.hp + a.shield) - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2621,10 +2867,12 @@
             const sC = (getEffectiveDodge(c) >= 2 ? -30 : 0) + c.shield * 3 + c.hp;
             return sA - sC;
           })[0];
+          estDmg[target.id] = (estDmg[target.id] || 0) + u.atk * 2;
           b.plans.red[u.id] = { unitId: u.id, skillId: 'assassinate', targets: [target.id] };
           return;
         }
-        const target = [...legalEnemies].sort((a, c) => a.shield * 5 + a.hp - (c.shield * 5 + c.hp))[0];
+        const target = pickSmartEnemy();
+        estDmg[target.id] = (estDmg[target.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [target.id] };
         return;
       }
@@ -2632,7 +2880,6 @@
       if (u.templateKey === 'goblin_shaman') {
         const curse = getSkillDef(u, 'curse_magic');
         const chaos = getSkillDef(u, 'chaos_magic');
-        // 优先用混乱魔法干扰敌方高攻核心（骑士/剑士/食人魔）
         if (canUseSkill(u, chaos) && battleRand() < 0.62) {
           const highThreat = [...legalEnemies]
             .filter((e) => !e.confused)
@@ -2642,13 +2889,13 @@
             return;
           }
         }
-        // 诅咒魔法打高血量前排或集火目标
         if (canUseSkill(u, curse)) {
           const tanky = [...legalEnemies].sort((a, c) => c.maxHp - a.maxHp)[0];
           b.plans.red[u.id] = { unitId: u.id, skillId: 'curse_magic', targets: [tanky.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp + a.shield - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2660,6 +2907,7 @@
           const injured = legalEnemies.find((e) => e.hp < e.maxHp);
           if (injured || battleRand() < 0.65) {
             const t = injured || legalEnemies[0];
+            estDmg[t.id] = (estDmg[t.id] || 0) + calcScaledDamage(u.atk, t.hp < t.maxHp ? 2.5 : 1.5);
             b.plans.red[u.id] = { unitId: u.id, skillId: 'bloodthirst', targets: [t.id] };
             return;
           }
@@ -2668,7 +2916,8 @@
           b.plans.red[u.id] = { unitId: u.id, skillId: 'charge', targets: [u.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp + a.shield - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
         return;
       }
@@ -2681,17 +2930,19 @@
             const penaltyC = (c.blockActive ? 40 : 0) + (getEffectiveDodge(c) >= 2 ? 60 : 0);
             return penaltyA + a.hp - (penaltyC + c.hp);
           })[0];
+          estDmg[t.id] = (estDmg[t.id] || 0) + u.atk * 3;
           b.plans.red[u.id] = { unitId: u.id, skillId: 'ogre_smash', targets: [t.id] };
           return;
         }
-        const t = [...legalEnemies].sort((a, c) => a.hp + a.shield - (c.hp + c.shield))[0];
+        const t = pickSmartEnemy();
+        estDmg[t.id] = (estDmg[t.id] || 0) + u.atk;
         b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
       }
     });
   }
 
   // =========================================================
-  // 9. 开牌与按先制/移速逐条结算引擎
+  // 9. 开牌冻结行动队列与结算引擎（根治 P0-03 骑手行动丢失 & P1-02 时间轴一致）
   // =========================================================
   function setRevealDirection(actorSide, targetKind) {
     const el = $('revealDirection');
@@ -2717,6 +2968,7 @@
     if (!isBattleValid(token)) return;
     const b = state.battle;
     b.stage = 'resolving';
+    b.skipCurrentPhaseAnim = false;
     b.selectedCardId = null;
     b.selectedActorId = null;
     b.pendingSkillId = null;
@@ -2734,7 +2986,6 @@
       });
     });
 
-    // 合法记录已开牌的蓝方历史习惯（仅供大师 AI 后续轮次读牌使用，开牌后才可见）
     if (state.mode === 'pve' && b.aiMemory) {
       const burstIds = ['heavy_strike', 'pursuit', 'ogre_smash', 'assassinate', 'bloodthirst'];
       if (b.phase === 1) b.aiMemory.bluePhase1Checks += 1;
@@ -2751,6 +3002,7 @@
       if (b.phase === 1 && usedBurstThisPhase) b.aiMemory.bluePhase1Bursts += 1;
     }
 
+    // P0-03 & P1-02 核心：开牌瞬间冻结平铺的真实执行队列（独立保存骑手行动！）
     const activeCardIds = new Set();
     ['blue', 'red'].forEach((side) => {
       Object.values(b.plans[side]).forEach((plan) => {
@@ -2769,184 +3021,202 @@
       Array.from(activeCardIds).map(getUnitById).filter(Boolean)
     ).sort((a, c) => (isTauntPriorityCard(c) ? 1 : 0) - (isTauntPriorityCard(a) ? 1 : 0));
 
+    const mountOrder = getActiveSettings().mountOrder;
+    const flatQueue = [];
+    orderedCards.forEach((cardUnit) => {
+      const rider = cardUnit.riderId ? getUnitById(cardUnit.riderId) : null;
+      const spdSnap = getEffectiveSpd(cardUnit);
+      const isTaunt = isTauntPriorityCard(cardUnit);
+      const subActors = [];
+
+      if (rider && b.plans[cardUnit.side][rider.id]) {
+        if (mountOrder === 'goblin_first') {
+          subActors.push({ actor: rider, isRider: true });
+          if (b.plans[cardUnit.side][cardUnit.id]) subActors.push({ actor: cardUnit, isRider: false });
+        } else {
+          if (b.plans[cardUnit.side][cardUnit.id]) subActors.push({ actor: cardUnit, isRider: false });
+          subActors.push({ actor: rider, isRider: true });
+        }
+      } else if (b.plans[cardUnit.side][cardUnit.id]) {
+        subActors.push({ actor: cardUnit, isRider: false });
+      }
+
+      subActors.forEach(({ actor, isRider }) => {
+        const p = b.plans[actor.side][actor.id];
+        flatQueue.push({
+          actorId: actor.id,
+          side: actor.side,
+          spdSnap,
+          isTauntPriority: !isRider && isTaunt,
+          isRider,
+          skillId: p.skillId,
+          status: 'pending' // 'pending' | 'acting' | 'done' | 'cancelled'
+        });
+      });
+    });
+
+    b.resolvedQueue = flatQueue;
+
     renderBattle();
     $('revealCallout').classList.remove('hidden');
-    $('bannerText').textContent = '双方指令已同步揭晓！正在按先制与移速顺序逐条结算……';
+    $('bannerText').textContent = '双方指令已同步揭晓！顶部时间轴已切换为本轮真实执行队列。';
 
-    const revealSummary = orderedCards
-      .map((u) => {
-        const parts = [];
-        const p1 = b.plans[u.side][u.id];
-        if (p1) parts.push(getSkillDef(u, p1.skillId).name);
-        if (u.riderId) {
-          const r = getUnitById(u.riderId);
-          const p2 = r && b.plans[u.side][r.id];
-          if (p2) parts.push(`骑手:${getSkillDef(r, p2.skillId).name}`);
-        }
-        const spdTag = isTauntPriorityCard(u) ? '嘲讽先制' : `速${getEffectiveSpd(u)}`;
-        return `${u.name}(${spdTag})→${parts.join('+')}`;
+    const revealSummary = flatQueue
+      .map((entry) => {
+        const actor = getUnitById(entry.actorId);
+        const sk = getSkillDef(actor, entry.skillId);
+        const spdTag = entry.isTauntPriority ? '嘲讽先制' : `速${entry.spdSnap}`;
+        return `${actor.name}(${spdTag}${entry.isRider ? '·骑手' : ''})→${sk.name}`;
       })
       .join(' ｜ ');
     addLog(`🃏 本轮开牌序：${revealSummary}`, 'system');
-    await sleep(getAnimDelay(460));
+    await sleep(getAnimDelay(420));
     if (!isBattleValid(token)) return;
 
-    const mountOrder = getActiveSettings().mountOrder;
-
-    for (let i = 0; i < orderedCards.length; i++) {
+    for (let idx = 0; idx < flatQueue.length; idx++) {
       if (!isBattleValid(token)) return;
-      const cardUnit = orderedCards[i];
-      const rider = cardUnit.riderId ? getUnitById(cardUnit.riderId) : null;
+      const entry = flatQueue[idx];
+      const actor = getUnitById(entry.actorId);
+      const plan = b.plans[actor.side][actor.id];
+      if (!actor || !plan) continue;
+      const skill = getSkillDef(actor, plan.skillId);
 
-      const subActors = [];
-      if (rider && b.plans[cardUnit.side][rider.id]) {
-        if (mountOrder === 'goblin_first') {
-          subActors.push(rider);
-          if (b.plans[cardUnit.side][cardUnit.id]) subActors.push(cardUnit);
-        } else {
-          if (b.plans[cardUnit.side][cardUnit.id]) subActors.push(cardUnit);
-          subActors.push(rider);
-        }
-      } else if (b.plans[cardUnit.side][cardUnit.id]) {
-        subActors.push(cardUnit);
+      entry.status = 'acting';
+      const stepLabel = `第 ${idx + 1} / ${flatQueue.length} 步`;
+      b.actingUnitId = actor.mountedOnId ? actor.mountedOnId : actor.id;
+      b.actingTargetIds = [];
+      b.actingTargetKind = null;
+
+      const isTauntAct = skill.id === 'taunt' && !actor.confused;
+      $('revealStepTag').textContent = isTauntAct
+        ? `${stepLabel} · ⚡ 嘲讽先制`
+        : `${stepLabel} · 移速 ${entry.spdSnap}`;
+      $('revealActor').textContent = `${actor.avatar} ${actor.name}${actor.mountedOnId ? ' (骑乘)' : ''}`;
+      $('playbackStatus').textContent = `▶ ${stepLabel}：${actor.name} · ${skill.name}`;
+
+      if (!actor.alive) {
+        entry.status = 'cancelled';
+        setRevealDirection(actor.side, 'self');
+        $('revealDesc').textContent = `已被先手击杀，原定「${skill.name}」中断作废！`;
+        addLog(`☠️ ${actor.name} 已被先手击杀，原定指令「${skill.name}」无法执行！`, 'kill');
+        renderBattle();
+        await waitResolutionStep(620, token, stepLabel);
+        continue;
       }
 
-      for (const actor of subActors) {
-        if (!isBattleValid(token)) return;
-        const plan = b.plans[actor.side][actor.id];
-        if (!plan) continue;
-        const skill = getSkillDef(actor, plan.skillId);
-
-        b.actingUnitId = actor.mountedOnId ? actor.mountedOnId : actor.id;
-        b.actingTargetIds = [];
-        b.actingTargetKind = null;
-
-        const isTauntAct = skill.id === 'taunt' && !actor.confused;
-        $('revealStepTag').textContent = isTauntAct
-          ? `结算 ${i + 1} / ${orderedCards.length} · ⚡ 嘲讽先制`
-          : `结算 ${i + 1} / ${orderedCards.length} · 移速 ${getEffectiveSpd(cardUnit)}`;
-        $('revealActor').textContent = `${actor.avatar} ${actor.name}${actor.mountedOnId ? ' (骑乘)' : ''}`;
-
-        if (!actor.alive) {
-          setRevealDirection(actor.side, 'self');
-          $('revealDesc').textContent = `已被先手击杀，原定「${skill.name}」中断作废！`;
-          addLog(`☠️ ${actor.name} 已被先手击杀，原定指令「${skill.name}」无法执行！`, 'kill');
-          renderBattle();
-          await waitResolutionStep(650, token);
-          continue;
-        }
-
-        // 哥布林萨满「混乱魔法」效果拦截（含本轮内被先手混乱的情况）
-        if (actor.confused) {
-          actor.confused = false;
-          actor.ap = Math.max(0, actor.ap - 1);
-          b.totalActionsResolved += 1;
-
-          const allyPool = getAliveFieldUnits(actor.side);
-          if (allyPool.length > 0) {
-            const victim = allyPool[Math.floor(battleRand() * allyPool.length)];
-            b.actingTargetIds = [victim.id];
-            b.actingTargetKind = 'enemy';
-            setRevealDirection(actor.side, 'friendly_fire');
-            $('revealDesc').textContent = `处于「混乱」失控，被迫普攻己方 ${victim.shortName}！`;
-            spawnFloatText(b.actingUnitId, '🌀 混乱失控!', 'magic');
-            addLog(
-              `🌀 ${actor.name} 受「混乱魔法」影响无法执行原定行动，失控普攻友军 ${victim.name}！`,
-              'magic'
-            );
-            applyDamageHit(actor, victim, {
-              name: '混乱普攻',
-              id: 'confused_attack',
-              attackDodge: 1,
-              multiplier: 1.0,
-              overrideAtk: null,
-              isFriendlyFire: true
-            });
-          }
-
-          renderBattle();
-          const winnerAfterChaos = checkVictory();
-          if (winnerAfterChaos) {
-            finishBattle(winnerAfterChaos);
-            return;
-          }
-          await waitResolutionStep(780, token);
-          continue;
-        }
-
-        // 魔法学徒被动「不靠谱的魔法」判定（v0.2：1/3 省攻速、1/3 正常、1/3 失效但「不消耗攻速」仅消耗技能次数）
-        let skipApCost = false;
-        let skillFizzled = false;
-        if (actor.templateKey === 'mage_apprentice' && skill.isSkill) {
-          const roll = Math.floor(battleRand() * 3);
-          if (roll === 0) {
-            skipApCost = true;
-            addLog(`✨ ${actor.name} 触发「不靠谱的魔法」→ 幸运节能！本次「${skill.name}」不消耗攻速！`, 'magic');
-            spawnFloatText(b.actingUnitId, '✨ 0攻速施法', 'magic');
-          } else if (roll === 2) {
-            skillFizzled = true;
-            skipApCost = true; // v0.2 核心变更：失效时消耗技能使用次数，但不消耗攻速！
-            addLog(
-              `💨 ${actor.name} 触发「不靠谱的魔法」→ 魔法哑火！「${skill.name}」失效并消耗本回合技能次数（不消耗攻速）！`,
-              'magic'
-            );
-            setRevealDirection(actor.side, 'self');
-            $('revealDesc').textContent = `「不靠谱的魔法」抽中哑火，「${skill.name}」失效（不耗攻速）！`;
-            spawnFloatText(b.actingUnitId, '💨 哑火(省攻速)', 'miss');
-          } else {
-            addLog(`🎲 ${actor.name} 触发「不靠谱的魔法」→ 正常施法。`, actor.side);
-          }
-        }
-
-        if (!skipApCost) {
-          actor.ap = Math.max(0, actor.ap - skill.apCost);
-        }
-        actor.usedSkillsThisRound[skill.id] = (actor.usedSkillsThisRound[skill.id] || 0) + 1;
+      // 混乱拦截
+      if (actor.confused) {
+        actor.confused = false;
+        actor.ap = Math.max(0, actor.ap - 1);
         b.totalActionsResolved += 1;
 
-        if (!skillFizzled) {
-          const redir = enforceTauntRedirect(actor, skill, plan.targets);
-          if (redir.redirected) {
-            const oldNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
-            plan.targets = redir.targets;
-            const newNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
-            addLog(
-              `💢 ${actor.name} 受【${redir.taunter.name}】嘲讽即刻生效影响，「${skill.name}」原定目标 ${oldNames} 已被强制改向为 ${newNames}！`,
-              redir.taunter.side
-            );
-            spawnFloatText(b.actingUnitId, '💢 嘲讽改向!', 'dmg');
-          }
-
-          b.actingTargetKind =
-            skill.targetType === 'self'
-              ? 'self'
-              : skill.targetType === 'ally_single'
-                ? 'ally'
-                : 'enemy';
-          b.actingTargetIds = plan.targets.map((tid) => {
-            const tu = getUnitById(tid);
-            return tu && tu.mountedOnId ? tu.mountedOnId : tid;
+        const allyPool = getAliveFieldUnits(actor.side);
+        if (allyPool.length > 0) {
+          const victim = allyPool[Math.floor(battleRand() * allyPool.length)];
+          b.actingTargetIds = [victim.id];
+          b.actingTargetKind = 'enemy';
+          setRevealDirection(actor.side, 'friendly_fire');
+          $('revealDesc').textContent = `处于「混乱」失控，被迫普攻己方 ${victim.shortName}！`;
+          spawnFloatText(b.actingUnitId, '🌀 混乱失控!', 'magic');
+          addLog(
+            `🌀 ${actor.name} 受「混乱魔法」影响无法执行原定行动，失控普攻友军 ${victim.name}！`,
+            'magic'
+          );
+          applyDamageHit(actor, victim, {
+            name: '混乱普攻',
+            id: 'confused_attack',
+            attackDodge: 1,
+            multiplier: 1.0,
+            overrideAtk: null,
+            isFriendlyFire: true
           });
-          setRevealDirection(actor.side, b.actingTargetKind);
-
-          await executeSingleAction(actor, skill, plan.targets, token);
-          if (!isBattleValid(token)) return;
         }
 
+        entry.status = 'done';
         renderBattle();
-        const winner = checkVictory();
-        if (winner) {
-          finishBattle(winner);
+        const winnerAfterChaos = checkVictory();
+        if (winnerAfterChaos) {
+          finishBattle(winnerAfterChaos);
           return;
         }
-        await waitResolutionStep(780, token);
+        await waitResolutionStep(720, token, stepLabel);
+        continue;
       }
+
+      // 魔法学徒被动「不靠谱的魔法」
+      let skipApCost = false;
+      let skillFizzled = false;
+      if (actor.templateKey === 'mage_apprentice' && skill.isSkill) {
+        const roll = Math.floor(battleRand() * 3);
+        if (roll === 0) {
+          skipApCost = true;
+          addLog(`✨ ${actor.name} 触发「不靠谱的魔法」→ 幸运节能！本次「${skill.name}」不消耗攻速！`, 'magic');
+          spawnFloatText(b.actingUnitId, '✨ 0攻速施法', 'magic');
+        } else if (roll === 2) {
+          skillFizzled = true;
+          skipApCost = true;
+          addLog(
+            `💨 ${actor.name} 触发「不靠谱的魔法」→ 魔法哑火！「${skill.name}」失效并消耗本回合技能次数（不消耗攻速）！`,
+            'magic'
+          );
+          setRevealDirection(actor.side, 'self');
+          $('revealDesc').textContent = `「不靠谱的魔法」抽中哑火，「${skill.name}」失效（不耗攻速）！`;
+          spawnFloatText(b.actingUnitId, '💨 哑火(省攻速)', 'miss');
+        } else {
+          addLog(`🎲 ${actor.name} 触发「不靠谱的魔法」→ 正常施法。`, actor.side);
+        }
+      }
+
+      if (!skipApCost) {
+        actor.ap = Math.max(0, actor.ap - skill.apCost);
+      }
+      actor.usedSkillsThisRound[skill.id] = (actor.usedSkillsThisRound[skill.id] || 0) + 1;
+      b.totalActionsResolved += 1;
+
+      if (!skillFizzled) {
+        const redir = enforceTauntRedirect(actor, skill, plan.targets);
+        if (redir.redirected) {
+          const oldNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
+          plan.targets = redir.targets;
+          const newNames = plan.targets.map((id) => getUnitById(id)?.shortName || '?').join('、');
+          addLog(
+            `💢 ${actor.name} 受【${redir.taunter.name}】嘲讽即刻生效影响，「${skill.name}」原定目标 ${oldNames} 已被强制改向为 ${newNames}！`,
+            redir.taunter.side
+          );
+          spawnFloatText(b.actingUnitId, '💢 嘲讽改向!', 'dmg');
+        }
+
+        b.actingTargetKind =
+          skill.targetType === 'self'
+            ? 'self'
+            : skill.targetType === 'ally_single'
+              ? 'ally'
+              : 'enemy';
+        b.actingTargetIds = plan.targets.map((tid) => {
+          const tu = getUnitById(tid);
+          return tu && tu.mountedOnId ? tu.mountedOnId : tid;
+        });
+        setRevealDirection(actor.side, b.actingTargetKind);
+
+        await executeSingleAction(actor, skill, plan.targets, token);
+        if (!isBattleValid(token)) return;
+      }
+
+      entry.status = 'done';
+      renderBattle();
+      const winner = checkVictory();
+      if (winner) {
+        finishBattle(winner);
+        return;
+      }
+      await waitResolutionStep(740, token, stepLabel);
     }
 
     if (!isBattleValid(token)) return;
     b.actingUnitId = null;
     b.actingTargetIds = [];
     b.actingTargetKind = null;
+    b.resolvedQueue = [];
     $('revealCallout').classList.add('hidden');
     renderBattle();
 
@@ -3045,13 +3315,13 @@
 
     if (skill.id === 'evade') {
       actor.tempDodge = 2;
-      $('revealDesc').textContent = '进入「躲闪」态（下一次受击躲避值 = 2）';
+      $('revealDesc').textContent = '进入「躲闪」态（下一次受击闪避值 = 2）';
       addLog(
-        `${actor.name} 使用「${skill.name}」，下一次受到攻击时躲避值提升为 2！`,
+        `${actor.name} 使用「${skill.name}」，下一次受到攻击时闪避值提升为 2！`,
         logSide,
-        '攻击躲闪值 < 2 的攻击将被直接闪避；躲闪值 ≥ 2（如暗杀）可击穿'
+        '命中值 < 2 的攻击将被直接闪避；命中值 ≥ 2（如暗杀）可击穿'
       );
-      spawnFloatText(visualId, '💨 躲闪值 2', 'buff');
+      spawnFloatText(visualId, '💨 闪避值 2', 'buff');
       return;
     }
 
@@ -3103,7 +3373,6 @@
       return;
     }
 
-    // 骑士「追击」：300% → 斩杀随机 200% → 再斩杀随机 100%（至多 3 段）
     if (skill.id === 'pursuit') {
       const primary = getUnitById(targetIds[0]);
       if (!primary || !primary.alive || primary.mountedOnId !== null) {
@@ -3135,7 +3404,7 @@
           attackDodge: 1,
           multiplier: st.mult,
           overrideAtk: kAtk.atk,
-          extraTag: kAtk.windBonus ? `逐风+2基数` : ''
+          extraTag: kAtk.windBonus ? '逐风+2基数' : ''
         });
         renderBattle();
 
@@ -3151,12 +3420,11 @@
           logSide
         );
         spawnFloatText(actor.id, `🐎 连斩 ${sIdx + 2}段!`, 'buff');
-        await sleep(getAnimDelay(420));
+        await sleep(getAnimDelay(400));
       }
       return;
     }
 
-    // 常规直接伤害类技能
     const validTargets = targetIds.map(getUnitById).filter((t) => t && t.alive && t.mountedOnId === null);
     if (validTargets.length === 0) {
       $('revealDesc').textContent = `目标均已阵亡，「${skill.name}」落空。`;
@@ -3211,7 +3479,7 @@
       addLog(
         `💨 ${attacker ? attacker.name : '天雷'} 的「${opts.name}」被 ${target.name} 成功躲闪！`,
         attacker ? attacker.side : 'magic',
-        `命中判定：攻击躲闪值 ${attackDodge} < 目标躲闪值 ${targetDodge}（躲闪态已消耗）`
+        `命中判定：攻击命中值 ${attackDodge} < 目标闪避值 ${targetDodge}（躲闪态已消耗）`
       );
       spawnFloatText(target.id, 'MISS 躲闪!', 'miss');
       return { hit: false, hpLost: 0 };
@@ -3225,7 +3493,6 @@
         (opts.extraTag ? `(${opts.extraTag})` : '')
     );
 
-    // 格挡仅防御“敌人的单次攻击”（混乱友伤不消耗格挡）
     let blockedAmt = 0;
     const isEnemyAttack = !opts.isFriendlyFire && (!attacker || attacker.side !== target.side);
     if (target.blockActive && isEnemyAttack) {
@@ -3258,6 +3525,9 @@
       hpLost = Math.min(target.hp, dmg);
       target.hp = Math.max(0, Math.round((target.hp - hpLost) * 10) / 10);
       steps.push(`生命 -${fmtNum(hpLost)} (剩 ${fmtNum(target.hp)})`);
+      if (state.battle && hpLost > 0) {
+        state.battle.hpLostThisRound = true;
+      }
     } else {
       steps.push('生命 -0');
     }
@@ -3267,7 +3537,6 @@
       attacker.stats.dmgDealt = Math.round((attacker.stats.dmgDealt + totalEffective) * 10) / 10;
     }
 
-    // 命中附加状态
     const notes = [];
     if (opts.id === 'taunt' && target.hp > 0 && attacker) {
       target.tauntedById = attacker.id;
@@ -3304,14 +3573,13 @@
 
     triggerHitShake(target.id);
     if (hpLost > 0) {
-      spawnFloatText(target.id, `-${fmtNum(hpLost)} HP`, 'dmg');
+      spawnFloatText(target.id, `-${fmtNum(hpLost)} 生命`, 'dmg');
     } else if (shieldLost > 0) {
       spawnFloatText(target.id, `-${fmtNum(shieldLost)} 盾`, 'shield');
     } else if (blockedAmt === 0) {
       spawnFloatText(target.id, '0 伤害', 'miss');
     }
 
-    // 骑士「孤勇」命中敌方回血 2（满血 100% 溢出为护盾）
     if (attacker && attacker.alive && attacker.templateKey === 'knight' && attacker.loneHeroActive && target.side !== attacker.side) {
       const missing = Math.max(0, attacker.maxHp - attacker.hp);
       const healAmt = Math.min(2, missing);
@@ -3325,10 +3593,9 @@
             ? `回血 +${fmtNum(healAmt)}`
             : `满血溢盾 +${fmtNum(overflowShield)}`;
       addLog(`🔥 ${attacker.name} 触发「孤勇」续航：${healDesc}（当前 ${fmtNum(attacker.hp)}/${fmtNum(attacker.maxHp)}，护盾 ${fmtNum(attacker.shield)}）。`, attacker.side);
-      spawnFloatText(attacker.id, overflowShield > 0 && healAmt === 0 ? `+${fmtNum(overflowShield)} 溢盾` : `+2 孤勇`, 'buff');
+      spawnFloatText(attacker.id, overflowShield > 0 && healAmt === 0 ? `+${fmtNum(overflowShield)} 溢盾` : '+2 孤勇', 'buff');
     }
 
-    // 哥布林萨满「诅咒魔法」后续受击扣上限（诅咒魔法这一次本身不算）
     if (opts.id !== 'curse_magic' && target.hp > 0 && target.curses.length > 0) {
       let totalDrain = 0;
       target.curses.forEach((c) => {
@@ -3376,7 +3643,6 @@
 
     addLog(`💀 ${unit.name} 生命归零，阵亡退场！`, 'kill');
 
-    // 哥布林萨满「哥布林魔法」标记触发：下回合初为标记方召唤 1 名哥布林
     if (unit.goblinMarkList && unit.goblinMarkList.length > 0) {
       const nextRound = state.battle.round + 1;
       unit.goblinMarkList.forEach((mk) => {
@@ -3393,17 +3659,15 @@
       unit.goblinMarkList = [];
     }
 
-    // 座狼阵亡时，骑手翻身下马独立参战
     if (unit.riderId) {
       dismountRider(unit);
     }
 
-    // 实时检查骑士「孤勇」激活条件
     refreshLoneHeroStates();
   }
 
   // =========================================================
-  // 10. 回合末结算（训练 + 吞食）与新回合初结算（召唤 + 小闪电 + 侵略）
+  // 10. 回合末结算（训练 + 吞食 + P0-01 疲劳防僵局）与新回合初结算
   // =========================================================
   async function finishRoundAndStartNext(token) {
     if (!isBattleValid(token)) return;
@@ -3419,7 +3683,7 @@
           u.atk += 1;
           u.trainingStacks += 1;
           addLog(`🔥 ${u.name} 触发被动「训练」，基础攻击 +1（当前攻击 ${fmtNum(u.atk)}）。`, u.side);
-          spawnFloatText(u.id, '+1 ATK', 'buff');
+          spawnFloatText(u.id, '+1 攻击', 'buff');
         }
       });
     } else {
@@ -3433,7 +3697,7 @@
             .forEach((u) => {
               u.atk += swordsmenCount;
               u.trainingStacks += swordsmenCount;
-              spawnFloatText(u.id, `+${swordsmenCount} ATK`, 'buff');
+              spawnFloatText(u.id, `+${swordsmenCount} 攻击`, 'buff');
             });
           addLog(
             `🔥 ${side === 'blue' ? '蓝方' : '红方'}剑士触发「训练」，己方全体人类基础攻击 +${swordsmenCount}！`,
@@ -3483,6 +3747,72 @@
     }
 
     if (!isBattleValid(token)) return;
+
+    // P0-01：僵局与疲劳终局保障（防止双盾卫无限叠盾死锁）
+    if (b.hpLostThisRound) {
+      b.stagnantRounds = 0;
+    } else {
+      b.stagnantRounds += 1;
+    }
+    b.hpLostThisRound = false;
+
+    if (b.stagnantRounds === STAGNANT_WARN_THRESHOLD && b.fatigueLevel === 0 && b.round < FATIGUE_START_ROUND) {
+      addLog(
+        `⚠️ 僵局预警：双方已连续 ${STAGNANT_WARN_THRESHOLD} 回合未产生生命损失！若下回合仍无破血，将提前触发真实疲劳扣血。`,
+        'magic'
+      );
+    }
+
+    if (b.round >= FATIGUE_START_ROUND || b.stagnantRounds >= STAGNANT_FATIGUE_THRESHOLD) {
+      b.fatigueLevel += 1;
+      const fatigueDmg = b.fatigueLevel * 2;
+      const reason = b.round >= FATIGUE_START_ROUND ? `第 ${b.round} 回合终局疲劳` : `连续 ${b.stagnantRounds} 回合僵持`;
+      addLog(
+        `☠️ 疲劳第 ${b.fatigueLevel} 层生效（${reason}）：场上全体存活单位承受 ${fatigueDmg} 点真实生命扣除（无视护盾、坚韧与格挡）！`,
+        'kill'
+      );
+      getAliveFieldUnits().forEach((u) => {
+        u.hp = Math.max(0, Math.round((u.hp - fatigueDmg) * 10) / 10);
+        triggerHitShake(u.id);
+        spawnFloatText(u.id, `-${fatigueDmg} 疲劳`, 'dmg');
+        if (u.hp <= 0) {
+          handleUnitDeath(u, null);
+        }
+      });
+      renderBattle();
+      const fatigueWinner = checkVictory();
+      if (fatigueWinner) {
+        finishBattle(fatigueWinner);
+        return;
+      }
+      await sleep(getAnimDelay(550));
+      if (!isBattleValid(token)) return;
+    }
+
+    // 最大回合硬上限保障
+    if (b.round >= MAX_ROUNDS) {
+      const calcRatio = (side) => {
+        const list = getAliveUnits(side);
+        const hpSum = list.reduce((s, u) => s + u.hp, 0);
+        const maxSum = list.reduce((s, u) => s + Math.max(1, u.maxHp), 0);
+        return { ratio: maxSum > 0 ? hpSum / maxSum : 0, hpSum };
+      };
+      const bStat = calcRatio('blue');
+      const rStat = calcRatio('red');
+      let finalWinner = 'draw';
+      if (Math.abs(bStat.ratio - rStat.ratio) > 1e-4) {
+        finalWinner = bStat.ratio > rStat.ratio ? 'blue' : 'red';
+      } else if (bStat.hpSum !== rStat.hpSum) {
+        finalWinner = bStat.hpSum > rStat.hpSum ? 'blue' : 'red';
+      }
+      addLog(
+        `⏳ 已达最大回合上限（${MAX_ROUNDS} 回合），按存活单位生命比例裁定胜负（蓝 ${Math.round(bStat.ratio * 100)}% vs 红 ${Math.round(rStat.ratio * 100)}%）！`,
+        'system'
+      );
+      finishBattle(finalWinner, `达到 ${MAX_ROUNDS} 回合上限按剩余生命比例裁定`);
+      return;
+    }
+
     b.fallenThisRound = [];
     getAliveUnits().forEach((u) => {
       u.ap = u.maxAp;
@@ -3490,8 +3820,7 @@
       u.tauntedById = null;
       u.spdModThisRound = 0;
       u.windChaserThisRound = false;
-      u.curses = []; // 诅咒持续到本回合结束
-      // 注意：u.confused（混乱魔法）明确“可跨回合”，不在此清空！
+      u.curses = [];
       if (u.chargeNextRound) {
         u.spdMultThisRound = 1.5;
         u.chargeNextRound = false;
@@ -3504,7 +3833,7 @@
     b.round += 1;
     b.phase = 1;
     renderBattle();
-    await sleep(getAnimDelay(600));
+    await sleep(getAnimDelay(520));
     if (!isBattleValid(token)) return;
 
     const ended = await resolveRoundStartTriggers(token);
@@ -3517,7 +3846,7 @@
     if (!isBattleValid(token)) return true;
     const b = state.battle;
 
-    // A. 哥布林魔法召唤（下回合初我方获得一个【哥布林】单位）
+    // A. 哥布林魔法召唤
     const dueSummons = b.pendingSummons.filter((s) => s.summonRound === b.round);
     b.pendingSummons = b.pendingSummons.filter((s) => s.summonRound !== b.round);
 
@@ -3525,19 +3854,21 @@
       for (const sm of dueSummons) {
         b.summonCounter += 1;
         const newGoblin = createUnitInstance('goblin', sm.side, 90 + b.summonCounter, 2, `召唤${b.summonCounter}`);
+        newGoblin.orderIndex = b.units.length;
         b.units.push(newGoblin);
+        b.unitMap.set(newGoblin.id, newGoblin);
         addLog(
-          `🔮 「哥布林魔法」召唤生效！${sm.side === 'blue' ? '蓝方' : '红方'}获得全新单位【${newGoblin.name}】（15 HP / 2 攻 / 4 攻速 / 6 移速）！`,
+          `🔮 「哥布林魔法」召唤生效！${sm.side === 'blue' ? '蓝方' : '红方'}获得全新单位【${newGoblin.name}】（15 生命 / 2 攻击 / 4 攻速 / 6 移速）！`,
           sm.side
         );
       }
       refreshLoneHeroStates();
       renderBattle();
-      await sleep(getAnimDelay(500));
+      await sleep(getAnimDelay(460));
       if (!isBattleValid(token)) return true;
     }
 
-    // B. 魔法学徒「小闪电」（移速正无穷）
+    // B. 魔法学徒「小闪电」
     const dueLightnings = b.pendingLightnings.filter((l) => l.triggerRound === b.round);
     b.pendingLightnings = b.pendingLightnings.filter((l) => l.triggerRound !== b.round);
 
@@ -3596,7 +3927,7 @@
           finishBattle(winner);
           return true;
         }
-        await waitResolutionStep(780, token);
+        await waitResolutionStep(740, token, '回合初小闪电');
       }
 
       if (!isBattleValid(token)) return true;
@@ -3651,7 +3982,7 @@
         finishBattle(winner);
         return true;
       }
-      await sleep(getAnimDelay(550));
+      await sleep(getAnimDelay(500));
     }
 
     return !isBattleValid(token);
@@ -3667,7 +3998,7 @@
     return null;
   }
 
-  function finishBattle(winner) {
+  function finishBattle(winner, extraReason = '') {
     const b = state.battle;
     if (!b || b.cancelled) return;
     b.stage = 'finished';
@@ -3688,7 +4019,7 @@
     $('victoryIcon').textContent = winner === 'blue' ? '🏆' : winner === 'red' ? '⚔️' : '⚖️';
     $('victoryTitle').textContent = titleMap[winner];
     $('victorySummary').textContent =
-      `${state.mode === 'pve' ? `挑战难度：${diffInfo.label} · ` : ''}历经 ${b.round} 个回合（第 ${b.phase} 轮）· 共结算 ${b.totalActionsResolved} 次行动 · 种子 #${b.seedLabel}。`;
+      `${state.mode === 'pve' ? `挑战难度：${diffInfo.label} · ` : ''}${extraReason ? `${extraReason} · ` : ''}历经 ${b.round} 个回合（第 ${b.phase} 轮）· 共结算 ${b.totalActionsResolved} 次行动 · 种子 #${b.seedLabel}。`;
 
     const statsEl = $('victoryStats');
     statsEl.innerHTML = '';
@@ -3699,11 +4030,11 @@
     });
 
     addLog(`🏁 战斗结束：${titleMap[winner]}`, 'system');
-    $('victoryModal').classList.remove('hidden');
+    openModalWithFocus($('victoryModal'), $('btnRematch'));
   }
 
   // =========================================================
-  // 11. 增量 DOM 渲染与飘字/抖动动效
+  // 11. 增量 DOM 渲染与精确时间轴（P1-02 / P1-06 / P2-01 / P1-14）
   // =========================================================
   function spawnFloatText(unitId, text, cls) {
     const card = document.querySelector(`.unit-card[data-unit-id="${unitId}"]`);
@@ -3714,7 +4045,7 @@
     ft.textContent = text;
     const existingCount = layer.querySelectorAll('.float-text').length;
     if (existingCount > 0) {
-      ft.style.top = `${8 + existingCount * 22}px`;
+      ft.style.top = `${6 + existingCount * 20}px`;
     }
     layer.appendChild(ft);
     setTimeout(() => ft.remove(), 1200);
@@ -3744,10 +4075,7 @@
       <div class="unit-top">
         <div class="unit-identity">
           <div class="unit-avatar"></div>
-          <div>
-            <div class="unit-name"></div>
-            <div class="unit-sub"></div>
-          </div>
+          <div class="unit-name"></div>
         </div>
         <div class="ap-pips"></div>
       </div>
@@ -3824,18 +4152,27 @@
     card.classList.toggle('targetable-enemy', isTargetEnemy);
     card.classList.toggle('targetable-ally', isTargetAlly);
     card.classList.toggle('target-forbidden', isForbidden);
-    card.setAttribute('aria-disabled', !u.alive || isForbidden ? 'true' : 'false');
+
+    // P1-14：仅允许当前真正可点击交互的卡片进入键盘焦点序
+    const isClickable =
+      u.alive &&
+      Boolean(planningSide) &&
+      (pendingSkill
+        ? legalTargetIds.includes(u.id) || (u.side === planningSide && canUnitOrRiderAct && pendingSkill.targetType !== 'ally_single')
+        : u.side === planningSide && canUnitOrRiderAct);
+    card.setAttribute('tabindex', isClickable ? '0' : '-1');
+    card.setAttribute('aria-disabled', isClickable ? 'false' : 'true');
 
     card.querySelector('.unit-avatar').textContent = hasAliveRider ? '🐺' : u.avatar;
     card.querySelector('.unit-name').textContent = `${u.name}${hasAliveRider ? ' · 狼骑' : ''}`;
-    card.querySelector('.unit-sub').textContent = `${u.factionTag} · ${u.cost}费`;
 
     const apEl = card.querySelector('.ap-pips');
-    apEl.title = `当前剩余攻速 ${u.ap}/${u.maxAp}`;
-    let pipsHtml = '<span class="ap-label">攻速</span>';
+    apEl.title = `剩余行动点(攻速) ${u.ap}/${u.maxAp}`;
+    let pipsHtml = '';
     for (let i = 0; i < u.maxAp; i++) {
       pipsHtml += `<span class="ap-pip ${i < u.ap ? 'filled' : ''}"></span>`;
     }
+    pipsHtml += `<span class="ap-count">${u.ap}/${u.maxAp}</span>`;
     if (apEl._lastHtml !== pipsHtml) {
       apEl.innerHTML = pipsHtml;
       apEl._lastHtml = pipsHtml;
@@ -3858,14 +4195,14 @@
       shieldShell.classList.add('hidden');
     }
 
+    // 精简属性条（去除已在顶栏展示的重复攻速数字）
     const effSpd = getEffectiveSpd(u);
     const effDodge = getEffectiveDodge(u);
     const spdClass = effSpd > u.spd ? 'buffed' : effSpd < u.spd ? 'debuffed' : '';
     const statsHtml = `
       <span class="stat-chip">⚔️ 攻 <strong>${fmtNum(u.atk)}</strong></span>
-      <span class="stat-chip ${spdClass}">💨 移速 <strong>${effSpd}</strong></span>
-      <span class="stat-chip">⚡ 攻速 <strong>${u.ap}/${u.maxAp}</strong></span>
-      <span class="stat-chip ${effDodge > 0 ? 'buffed' : ''}">🪶 闪避 <strong>${effDodge}</strong></span>
+      <span class="stat-chip ${spdClass}">💨 速 <strong>${effSpd}</strong></span>
+      ${effDodge > 0 ? `<span class="stat-chip buffed">🪶 闪避 <strong>${effDodge}</strong></span>` : ''}
     `;
     const statsEl = card.querySelector('.stats-strip');
     if (statsEl._lastHtml !== statsHtml) {
@@ -3873,18 +4210,16 @@
       statsEl._lastHtml = statsHtml;
     }
 
-    // 骑手框（支持哥布林或哥布林萨满）
     const riderBox = card.querySelector('.rider-box');
     if (hasAliveRider) {
       const rRightBadge =
         rider.templateKey === 'goblin'
           ? `<span class="status-badge passive">🩸 侵略 +${rider.aggressionStacks}</span>`
-          : `<span class="status-badge passive">🔮 萨满骑手</span>`;
-      const rNote = rider.templateKey === 'goblin' ? ' · 禁躲闪' : ' · 诅咒/混乱';
+          : '<span class="status-badge passive">🔮 萨满骑手</span>';
       const rHtml = `
         <div>
-          <div class="rider-title">${rider.avatar} 骑手：${rider.shortName}（免伤/免控）</div>
-          <div class="rider-meta">❤️ ${fmtNum(rider.hp)}/${fmtNum(rider.maxHp)} · ⚔️ 攻 ${fmtNum(rider.atk)} · ⚡ 攻速 ${rider.ap}/${rider.maxAp}${rNote}</div>
+          <div class="rider-title">${rider.avatar} 骑手：${rider.shortName}</div>
+          <div class="rider-meta">❤️${fmtNum(rider.hp)}/${fmtNum(rider.maxHp)} · ⚔️${fmtNum(rider.atk)} · ⚡${rider.ap}/${rider.maxAp}</div>
         </div>
         ${rRightBadge}
       `;
@@ -3897,67 +4232,40 @@
       riderBox.classList.add('hidden');
     }
 
-    // 状态标签
+    // 状态标签（修复 P1-06 多重诅咒精确展示）
     const badges = [];
     if (!u.alive) {
       badges.push(`<span class="status-badge dead-tag">${u.devoured ? '🍖 已被吞食' : '☠️ 已阵亡'}</span>`);
     } else {
-      if (u.loneHeroActive) {
-        badges.push('<span class="status-badge lone-hero">🔥 孤勇觉醒 (+1全能/命中回2)</span>');
-      }
-      if (u.windChaserThisRound) {
-        badges.push('<span class="status-badge charge">🌪️ 逐风 (+2基数)</span>');
-      }
-      if (u.blockActive) {
-        badges.push(`<span class="status-badge block">🛡️ 格挡中 (-${fmtNum(u.atk * 3)})</span>`);
-      }
-      if (u.tempDodge >= 2) {
-        badges.push('<span class="status-badge dodge">💨 躲闪态 (闪避值 2)</span>');
-      }
+      if (u.loneHeroActive) badges.push('<span class="status-badge lone-hero">🔥 孤勇 (+1全能/回2)</span>');
+      if (u.windChaserThisRound) badges.push('<span class="status-badge charge">🌪️ 逐风 (+2基数)</span>');
+      if (u.blockActive) badges.push(`<span class="status-badge block">🛡️ 格挡 (-${fmtNum(u.atk * 3)})</span>`);
+      if (u.tempDodge >= 2) badges.push('<span class="status-badge dodge">💨 躲闪 (闪避2)</span>');
       const taunter = getActiveTaunter(u);
-      if (taunter) {
-        badges.push(`<span class="status-badge taunt">💢 被嘲讽 → ${taunter.shortName}</span>`);
-      }
-      if (u.confused) {
-        badges.push('<span class="status-badge chaos">🌀 混乱中 (下次乱打友军)</span>');
-      }
+      if (taunter) badges.push(`<span class="status-badge taunt">💢 嘲讽→${taunter.shortName}</span>`);
+      if (u.confused) badges.push('<span class="status-badge chaos">🌀 混乱中</span>');
       if (u.curses.length > 0) {
+        const layers = u.curses.length;
         const totalRem = u.curses.reduce((s, c) => s + c.remaining, 0);
-        badges.push(`<span class="status-badge curse">☠️ 被诅咒 (余 ${totalRem} 次受击-1上限)</span>`);
+        badges.push(
+          `<span class="status-badge curse">☠️ 诅咒 ×${layers}（受击-${layers}上限 · 余${totalRem}）</span>`
+        );
       }
-      if (u.goblinMarkList.length > 0) {
-        badges.push(`<span class="status-badge goblin-mark">🔮 哥布林标记 (${u.goblinMarkList.length})</span>`);
-      }
-      if (u.spdModThisRound < 0) {
-        badges.push(`<span class="status-badge debuff">❄️ 移速 ${u.spdModThisRound}</span>`);
-      }
-      if (u.spdMultThisRound > 1) {
-        badges.push('<span class="status-badge charge">💨 冲锋 150% 移速</span>');
-      }
-      if (u.chargeNextRound) {
-        badges.push('<span class="status-badge charge">⚡ 下回合冲锋</span>');
-      }
+      if (u.goblinMarkList.length > 0) badges.push(`<span class="status-badge goblin-mark">🔮 标记(${u.goblinMarkList.length})</span>`);
+      if (u.spdModThisRound < 0) badges.push(`<span class="status-badge debuff">❄️ 速${u.spdModThisRound}</span>`);
+      if (u.spdMultThisRound > 1) badges.push('<span class="status-badge charge">💨 冲锋150%</span>');
+      if (u.chargeNextRound) badges.push('<span class="status-badge charge">⚡ 下回冲锋</span>');
       const incomingLt = b.pendingLightnings.filter((l) => l.targetId === u.id);
-      if (incomingLt.length > 0) {
-        badges.push(`<span class="status-badge lightning">⚡ 雷击预警 (${incomingLt.length})</span>`);
-      }
+      if (incomingLt.length > 0) badges.push(`<span class="status-badge lightning">⚡ 雷击(${incomingLt.length})</span>`);
 
-      if (u.templateKey === 'swordsman') {
-        badges.push(`<span class="status-badge passive">🔥 训练 +${u.trainingStacks} ATK</span>`);
+      if (u.templateKey === 'swordsman' && u.trainingStacks > 0) {
+        badges.push(`<span class="status-badge passive">🔥 训练+${u.trainingStacks}</span>`);
       } else if (u.templateKey === 'shieldbearer') {
-        badges.push('<span class="status-badge passive">💎 坚韧 伤-1</span>');
-      } else if (u.templateKey === 'mage_apprentice') {
-        badges.push('<span class="status-badge passive">🎲 不靠谱的魔法</span>');
-      } else if (u.templateKey === 'knight' && !u.loneHeroActive) {
-        badges.push('<span class="status-badge passive">🐎 孤勇待机</span>');
-      } else if (u.templateKey === 'goblin') {
-        badges.push(`<span class="status-badge passive">🩸 侵略 +${u.aggressionStacks} 上限</span>`);
-      } else if (u.templateKey === 'goblin_shaman') {
-        badges.push('<span class="status-badge passive">🔮 哥布林魔法</span>');
-      } else if (u.templateKey === 'ogre') {
-        badges.push(`<span class="status-badge passive">🍖 吞食 +${u.devourStacks} 上限</span>`);
-      } else if (u.templateKey === 'wolf' && !hasAliveRider) {
-        badges.push('<span class="status-badge passive">🐺 独立座狼</span>');
+        badges.push('<span class="status-badge passive">💎 坚韧-1</span>');
+      } else if (u.templateKey === 'goblin' && u.aggressionStacks > 0) {
+        badges.push(`<span class="status-badge passive">🩸 侵略+${u.aggressionStacks}</span>`);
+      } else if (u.templateKey === 'ogre' && u.devourStacks > 0) {
+        badges.push(`<span class="status-badge passive">🍖 吞食+${u.devourStacks}</span>`);
       }
     }
     const tagsHtml = badges.join('');
@@ -3967,7 +4275,7 @@
       tagsEl._lastHtml = tagsHtml;
     }
 
-    // 意图标签
+    // 意图标签（P1-01：明确区分编辑中 / 已确认 / 待分配）
     const intentEl = card.querySelector('.intent-pill');
     if (!u.alive) {
       intentEl.className = 'intent-pill hidden';
@@ -3982,9 +4290,19 @@
       const lines = [];
       const actorsForCard = hasAliveRider ? [u, rider] : [u];
       let allPlanned = true;
+      let isEditingThisCard = false;
+
       actorsForCard.forEach((act) => {
         if (act.ap <= 0 && b.stage !== 'resolving') {
           lines.push(`<div class="intent-line"><span>${act.avatar} ${act.shortName}</span><span>💤 攻速耗尽</span></div>`);
+          return;
+        }
+        if (b.pendingSkillId && b.selectedActorId === act.id) {
+          isEditingThisCard = true;
+          const editSk = getSkillDef(act, b.pendingSkillId);
+          lines.push(
+            `<div class="intent-line"><span>✏️ 编辑中：${editSk.name}</span><span>请选择目标…</span></div>`
+          );
           return;
         }
         const plan = b.plans[act.side][act.id];
@@ -4004,7 +4322,8 @@
           lines.push(`<div class="intent-line"><span>⏳ ${hasAliveRider ? act.avatar + ' ' + act.shortName + ' ' : ''}待分配指令…</span></div>`);
         }
       });
-      intentEl.className = `intent-pill ${allPlanned ? 'planned' : ''}`;
+
+      intentEl.className = `intent-pill ${isEditingThisCard ? 'editing' : allPlanned ? 'planned' : ''}`;
       const h = lines.join('');
       if (intentEl._lastHtml !== h) {
         intentEl.innerHTML = h;
@@ -4012,7 +4331,7 @@
       }
     } else {
       intentEl.className = 'intent-pill secret';
-      const h = '<div class="intent-line"><span>🔒 敌方意图保密（开牌后揭晓）</span></div>';
+      const h = '<div class="intent-line"><span>🔒 敌方意图保密（开牌揭晓）</span></div>';
       if (intentEl._lastHtml !== h) {
         intentEl.innerHTML = h;
         intentEl._lastHtml = h;
@@ -4050,12 +4369,24 @@
     const b = state.battle;
     const bar = $('delayedBar');
     const list = $('delayedList');
-    if (!b || (b.pendingLightnings.length === 0 && b.pendingSummons.length === 0)) {
+    const showFatigueWarn = b && (b.fatigueLevel > 0 || b.stagnantRounds >= STAGNANT_WARN_THRESHOLD || b.round >= FATIGUE_START_ROUND);
+    if (!b || (b.pendingLightnings.length === 0 && b.pendingSummons.length === 0 && !showFatigueWarn)) {
       bar.classList.add('hidden');
       return;
     }
     bar.classList.remove('hidden');
     list.innerHTML = '';
+
+    if (showFatigueWarn) {
+      const nextDmg = (b.fatigueLevel + 1) * 2;
+      const chip = document.createElement('span');
+      chip.className = 'delayed-chip backlash';
+      chip.textContent =
+        b.fatigueLevel > 0 || b.round >= FATIGUE_START_ROUND
+          ? `☠️ 回合末真实疲劳：全体 -${nextDmg} 生命（无视护盾/坚韧）`
+          : `⚠️ 连续 ${b.stagnantRounds} 回合无破血：再僵持将触发真实疲劳扣血`;
+      list.appendChild(chip);
+    }
 
     b.pendingSummons.forEach((sm) => {
       const chip = document.createElement('span');
@@ -4084,6 +4415,13 @@
     $('roundNum').textContent = b.round;
     $('phaseNum').textContent = b.phase;
     $('tieBreakerBadge').textContent = b.tieFirstSide === 'blue' ? '蓝方优先' : '红方优先';
+
+    if (b.fatigueLevel > 0) {
+      $('fatiguePill').classList.remove('hidden');
+      $('fatigueValue').textContent = `${b.fatigueLevel}层 (-${b.fatigueLevel * 2})`;
+    } else {
+      $('fatiguePill').classList.add('hidden');
+    }
 
     const stageLabels = {
       setup_mount: '开局编组',
@@ -4144,7 +4482,7 @@
           $('bannerText').textContent = `为 ${actor.name} 的「${pendingSkill.name}」点击一名敌方目标${tauntHint}。`;
         }
       } else {
-        $('bannerText').textContent = `${sideText}暗选阶段：请为所有有剩余攻速的角色分配指令（支持快捷键 1-3 / Tab / Enter），确认后同步开牌！`;
+        $('bannerText').textContent = `${sideText}暗选阶段：请分配指令（1-3 选技能 / Q·E 切角色 / Ctrl+Enter 锁定），确认后同步开牌！`;
       }
     }
 
@@ -4155,19 +4493,46 @@
     renderCommandDock();
   }
 
+  // P1-02：暗选显示基础移速序；开牌后严格渲染冻结后的真实执行队列（含先制/骑手/完成/中断态）
   function renderTimeline() {
     const b = state.battle;
     const track = $('timelineTrack');
+    const label = $('timelineLabel');
     track.innerHTML = '';
 
+    if (b.stage === 'resolving' && b.resolvedQueue && b.resolvedQueue.length > 0) {
+      label.textContent = '本轮真实执行序';
+      b.resolvedQueue.forEach((entry, idx) => {
+        const actor = getUnitById(entry.actorId);
+        if (!actor) return;
+        const node = document.createElement('div');
+        const cls = ['timeline-node', entry.side];
+        if (entry.isTauntPriority) cls.push('priority');
+        if (entry.status === 'acting') cls.push('acting');
+        else if (entry.status === 'done') cls.push('done');
+        else if (entry.status === 'cancelled') cls.push('cancelled');
+        node.className = cls.join(' ');
+
+        const stateMark =
+          entry.status === 'acting' ? '▶' : entry.status === 'done' ? '✓' : entry.status === 'cancelled' ? '☠' : `${idx + 1}.`;
+        const spdLabel = entry.isTauntPriority ? '⚡先制' : `速${entry.spdSnap}`;
+        node.innerHTML = `
+          <span>${stateMark} ${actor.avatar} ${actor.name}</span>
+          <span class="timeline-spd">${spdLabel}</span>
+        `;
+        track.appendChild(node);
+      });
+      return;
+    }
+
+    label.textContent = '基础移速序(先制可提前)';
     const sorted = getSortedTurnOrder(getAliveFieldUnits());
     sorted.forEach((u) => {
       const rider = u.riderId ? getUnitById(u.riderId) : null;
       const canAct = u.ap > 0 || Boolean(rider && rider.alive && rider.ap > 0);
       const node = document.createElement('div');
       const cls = ['timeline-node', u.side];
-      if (!canAct && b.stage !== 'resolving') cls.push('exhausted');
-      if (b.actingUnitId === u.id) cls.push('acting');
+      if (!canAct) cls.push('exhausted');
       node.className = cls.join(' ');
       node.innerHTML = `
         <span>${u.avatar}${rider && rider.alive ? rider.avatar : ''} ${u.name}</span>
@@ -4183,46 +4548,52 @@
     const deck = $('skillDeck');
     const brief = $('activeUnitBrief');
     const mountTabs = $('mountActorTabs');
+    const playbackBar = $('playbackBar');
+    const dockRight = $('dockRightPlanning');
 
     if (!side) {
-      brief.innerHTML =
-        '<div class="brief-title">结算演出 / 编组进行中…</div><div class="brief-sub">可勾选顶部「逐条步进」逐拍观察每一步算式与目标指向。</div>';
+      brief.classList.add('hidden');
       mountTabs.classList.add('hidden');
-      deck.innerHTML = '';
-      $('readySummary').innerHTML = '状态：<strong>处理中</strong>';
-      $('btnCommitPhase').disabled = true;
-      $('btnAutoFill').disabled = true;
-      $('btnClearPlans').disabled = true;
-      $('btnUndoPlan').disabled = true;
-      $('btnRepeatLast').disabled = true;
+      deck.classList.add('hidden');
+      dockRight.classList.add('hidden');
+      playbackBar.classList.remove('hidden');
+      $('btnSkipPhaseAnim').disabled = b.stage !== 'resolving';
       return;
     }
 
+    brief.classList.remove('hidden');
+    deck.classList.remove('hidden');
+    dockRight.classList.remove('hidden');
+    playbackBar.classList.add('hidden');
+
     const required = getRequiredPlanActors(side);
     const plannedCount = required.filter((u) => Boolean(b.plans[side][u.id])).length;
-    $('readySummary').innerHTML = `${side === 'blue' ? '蓝方' : '红方'}已就绪：<strong>${plannedCount} / ${required.length}</strong>`;
+    const isEditingTarget = Boolean(b.pendingSkillId);
 
-    const hasUndo = b.planHistory.some((h) => {
-      const u = getUnitById(h.unitId);
-      return h.side === side && b.plans[side][h.unitId] && u && !u.confused;
-    });
+    $('readySummary').innerHTML = isEditingTarget
+      ? '<span style="color:#fde68a">✏️ 请先选定目标或取消选招</span>'
+      : `${side === 'blue' ? '蓝方' : '红方'}已就绪：<strong>${plannedCount} / ${required.length}</strong>`;
+
+    const hasUndo = b.planUndoStack.some((h) => h.side === side);
     const hasPrev = Object.keys(b.lastPhasePlans[side] || {}).length > 0 && plannedCount < required.length;
 
-    $('btnAutoFill').disabled = false;
+    $('btnCancelPending').classList.toggle('hidden', !isEditingTarget);
+    $('btnAutoFill').disabled = isEditingTarget;
     $('btnClearPlans').disabled = !hasUndo && plannedCount === 0;
     $('btnUndoPlan').disabled = !hasUndo;
-    $('btnRepeatLast').disabled = !hasPrev;
-    $('btnCommitPhase').disabled = plannedCount < required.length;
+    $('btnRepeatLast').disabled = !hasPrev || isEditingTarget;
+    // P1-01：存在待选目标时严格禁止锁定，防止提交旧指令
+    $('btnCommitPhase').disabled = isEditingTarget || plannedCount < required.length;
     $('btnCommitPhase').textContent =
       state.mode === 'pvp' && side === 'blue' && getRequiredPlanActors('red').length > 0
         ? '🔒 锁定蓝方暗牌 → 交由红方'
-        : '🔒 锁定本轮指令并开牌';
+        : '🔒 锁定指令并开牌';
 
     const cardUnit = getUnitById(b.selectedCardId);
     const actor = getUnitById(b.selectedActorId);
     if (!actor || actor.side !== side || actor.ap <= 0) {
       brief.innerHTML =
-        '<div class="brief-title">请选择一名有剩余攻速的己方角色</div><div class="brief-sub">点击上方己方卡片或按 Tab 切换编排对象。</div>';
+        '<div class="brief-title">请选择一名有剩余攻速的己方角色</div><div class="brief-sub">点击己方卡片或按 Q / E 切换编排对象。</div>';
       mountTabs.classList.add('hidden');
       deck.innerHTML = '';
       return;
@@ -4261,15 +4632,15 @@
       : getEffectiveSpd(actor);
 
     brief.innerHTML = `
-      <div class="brief-title">${actor.avatar} 正在为「${actor.name}${actor.mountedOnId ? ' (骑乘中)' : ''}」编排指令（剩 ${actor.ap} 攻速 · 移速 ${speedDisplay}）</div>
+      <div class="brief-title">${actor.avatar} 编排「${actor.name}${actor.mountedOnId ? ' (骑乘)' : ''}」（剩 ${actor.ap} 攻速 · 移速 ${speedDisplay}）</div>
       <div class="brief-sub">${
         actor.confused
-          ? '🌀 当前处于【混乱】状态：无法自主行动，本轮已自动锁定为随机普攻一名含自身在内的队友！'
+          ? '🌀 当前处于【混乱】状态：本轮已自动锁定为随机普攻含自身在内的友军！'
           : taunter
-            ? `⚠️ 当前被【${taunter.name}】嘲讽：单体攻击必须锁定该盾卫，群体攻击目标必须包含该盾卫！`
+            ? `⚠️ 已被【${taunter.name}】嘲讽：单体攻击必须锁定该盾卫，群体攻击必须包含该盾卫！`
             : actor.templateKey === 'mage_apprentice'
               ? '提示：普攻稳定；技能触发「不靠谱的魔法」(1/3省攻速 / 1/3正常 / 1/3失效不耗攻速)。'
-              : '按 1/2/3 或点击下方招式后选择目标；无分支目标的招式将直接锁定。'
+              : '按 1/2/3 选招 · Q/E 切角色 · Ctrl+Enter 锁定 · Esc 取消选招。'
       }</div>
     `;
 
@@ -4287,14 +4658,16 @@
 
       btn.className = `skill-btn ${isSelected ? 'active' : ''}`;
       btn.disabled = !usable;
+      btn.title = skill.shortDesc(actor);
 
+      // P2-05：无次数限制统一显示「无上限」，不再出现 99/99
       const limitText = actor.confused
         ? '混乱禁用'
         : actor.mountedOnId && skill.id === 'evade'
           ? '骑乘禁用'
-          : limit === Infinity
+          : limit >= 99 || limit === Infinity
             ? '无上限'
-            : `本回合 ${Math.max(0, limit - used)}/${limit}`;
+            : `${Math.max(0, limit - used)}/${limit}次`;
 
       btn.innerHTML = `
         <div class="skill-head">
@@ -4309,7 +4682,7 @@
   }
 
   // =========================================================
-  // 12. 退出战局、键盘快捷键与事件绑定
+  // 12. 退出战局、无冲突快捷键、弹窗焦点陷阱与事件绑定
   // =========================================================
   function resetToDraftImmediate() {
     cancelAllPendingWaiters();
@@ -4318,11 +4691,11 @@
     }
     state.screen = 'draft';
     state.battle = null;
+    state.pvpDraftStep = 'blue';
     $('blueUnits').innerHTML = '';
     $('redUnits').innerHTML = '';
     $('battleStage').classList.add('hidden');
     $('timelineBar').classList.add('hidden');
-    $('seedPill').classList.add('hidden');
     $('victoryModal').classList.add('hidden');
     $('pvpCurtain').classList.add('hidden');
     $('mountModal').classList.add('hidden');
@@ -4330,8 +4703,8 @@
     $('devourModal').classList.add('hidden');
     $('revealCallout').classList.add('hidden');
     $('draftPanel').classList.remove('hidden');
-    $('phaseStage').textContent = '阵容编排';
     renderDraft();
+    window.scrollTo?.({ top: 0 });
   }
 
   async function requestBackToDraft() {
@@ -4354,39 +4727,59 @@
     $('optMaxCost').value = String(state.settings.maxCost);
   }
 
+  function getActiveOpenModal() {
+    const ids = ['confirmModal', 'settingsModal', 'guideModal', 'mountModal', 'markModal', 'devourModal', 'pvpCurtain', 'victoryModal'];
+    for (const id of ids) {
+      const el = $(id);
+      if (el && !el.classList.contains('hidden')) return el;
+    }
+    return null;
+  }
+
   function handleGlobalKeydown(e) {
-    const openClosableModal = ['settingsModal', 'guideModal'].find(
-      (id) => !$(id).classList.contains('hidden')
-    );
+    const openModal = getActiveOpenModal();
+
+    // P1-14：弹窗焦点陷阱（Tab 仅在打开的弹窗内部循环，绝不跑进背景按钮）
+    if (openModal && e.key === 'Tab') {
+      const focusables = Array.from(
+        openModal.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex="0"]')
+      ).filter((el) => !el.classList.contains('hidden'));
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+
     if (e.key === 'Escape') {
       if (!$('confirmModal').classList.contains('hidden')) {
         $('btnConfirmCancel').click();
         return;
       }
-      if (openClosableModal) {
-        $(openClosableModal).classList.add('hidden');
+      if (!$('settingsModal').classList.contains('hidden')) {
+        closeModalRestoreFocus($('settingsModal'));
+        return;
+      }
+      if (!$('guideModal').classList.contains('hidden')) {
+        closeModalRestoreFocus($('guideModal'));
         return;
       }
       if (state.battle && state.battle.pendingSkillId) {
-        state.battle.pendingSkillId = null;
-        state.battle.pendingTargets = [];
-        renderBattle();
+        cancelPendingSkill();
         return;
       }
     }
 
-    const anyModalOpen = [
-      'settingsModal',
-      'guideModal',
-      'confirmModal',
-      'mountModal',
-      'markModal',
-      'devourModal',
-      'pvpCurtain',
-      'victoryModal'
-    ].some((id) => !$(id).classList.contains('hidden'));
-    if (anyModalOpen) return;
+    if (openModal) return;
 
+    // 步进模式 Enter 推进下一步
     if (e.key === 'Enter' && stepResolveFn) {
       e.preventDefault();
       stepResolveFn();
@@ -4399,6 +4792,7 @@
     const tag = (e.target && e.target.tagName) || '';
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
 
+    // 1 / 2 / 3 选技能
     if (['1', '2', '3'].includes(e.key)) {
       const actor = getUnitById(state.battle.selectedActorId);
       if (!actor || actor.confused) return;
@@ -4411,12 +4805,14 @@
       return;
     }
 
-    if (e.key === 'Tab') {
+    // P1-14：改用 Q / E 切换己方角色，保留标准 Tab 焦点导航
+    if (e.key === 'q' || e.key === 'Q' || e.key === 'e' || e.key === 'E') {
       const actors = getRequiredPlanActors(side);
       if (actors.length <= 1) return;
       e.preventDefault();
       const idx = actors.findIndex((a) => a.id === state.battle.selectedActorId);
-      const next = actors[(idx + 1) % actors.length];
+      const dir = e.key === 'q' || e.key === 'Q' ? -1 : 1;
+      const next = actors[(idx + dir + actors.length) % actors.length];
       state.battle.selectedActorId = next.id;
       state.battle.selectedCardId = next.mountedOnId ? next.mountedOnId : next.id;
       state.battle.pendingSkillId = null;
@@ -4425,7 +4821,8 @@
       return;
     }
 
-    if (e.key === 'Enter' && !state.battle.pendingSkillId && !$('btnCommitPhase').disabled) {
+    // P1-14：使用 Ctrl+Enter 提交整轮指令，避免在角色卡上按 Enter 误提交
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !state.battle.pendingSkillId && !$('btnCommitPhase').disabled) {
       e.preventDefault();
       void handleCommitSide().catch(console.error);
     }
@@ -4437,11 +4834,7 @@
         document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         state.mode = btn.dataset.mode;
-        if (state.mode === 'pvp' && $('chkPvpBlindDraft').checked) {
-          state.draftMask = { blue: false, red: true };
-        } else {
-          state.draftMask = { blue: false, red: false };
-        }
+        state.pvpDraftStep = 'blue';
         renderDraft();
       });
     });
@@ -4457,28 +4850,30 @@
     });
 
     $('chkPvpBlindDraft').addEventListener('change', () => {
-      if ($('chkPvpBlindDraft').checked) {
-        state.draftMask = { blue: false, red: true };
-      } else {
-        state.draftMask = { blue: false, red: false };
-      }
+      state.pvpDraftStep = 'blue';
       renderDraft();
     });
 
-    $('btnToggleBlueMask').addEventListener('click', () => {
-      state.draftMask.blue = !state.draftMask.blue;
-      renderDraft();
-    });
-    $('btnToggleRedMask').addEventListener('click', () => {
-      state.draftMask.red = !state.draftMask.red;
+    $('btnPvpBackBlue').addEventListener('click', () => {
+      state.pvpDraftStep = 'blue';
       renderDraft();
     });
 
+    $('btnClearBlue').addEventListener('click', () => {
+      state.draft.blue = [];
+      renderDraft();
+    });
+    $('btnClearRed').addEventListener('click', () => {
+      state.draft.red = [];
+      renderDraft();
+    });
     $('btnRandomBlue').addEventListener('click', () => randomizeDraftSide('blue'));
     $('btnRandomRed').addEventListener('click', () => randomizeDraftSide('red'));
+    $('btnAutoTrimDraft').addEventListener('click', autoTrimDraftToBudget);
 
+    // P0-02：预设需要更高费用时弹确认框，不再静默覆写持久化费用上限
     document.querySelectorAll('.chip-btn[data-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const p = PRESETS[btn.dataset.preset];
         if (!p) return;
         const neededCost = Math.max(
@@ -4487,9 +4882,15 @@
         );
         if (neededCost > state.settings.maxCost) {
           const validTiers = [12, 16, 18, 24];
-          state.settings.maxCost = validTiers.find((v) => v >= neededCost) || 24;
+          const targetTier = validTiers.find((v) => v >= neededCost) || 24;
+          const ok = await showConfirmModal(
+            '预设需要更高费用上限',
+            `该预设需要 ${neededCost} 费（当前上限 ${state.settings.maxCost} 费）。是否将费用上限提升至 ${targetTier} 费并应用该预设？`
+          );
+          if (!ok) return;
+          state.settings.maxCost = targetTier;
           savePersistedSettings(state.settings);
-          $('optMaxCost').value = String(state.settings.maxCost);
+          $('optMaxCost').value = String(targetTier);
         }
         state.draft.blue = [...p.blue];
         state.draft.red = [...p.red];
@@ -4498,14 +4899,28 @@
     });
 
     $('btnStartBattle').addEventListener('click', () => {
-      void startBattle().catch(console.error);
+      void handleStartOrNextDraftStep().catch(console.error);
     });
+    $('btnCancelPending').addEventListener('click', cancelPendingSkill);
     $('btnRepeatLast').addEventListener('click', repeatLastPhasePlans);
     $('btnUndoPlan').addEventListener('click', undoLastPlan);
     $('btnAutoFill').addEventListener('click', autoFillBasicAttacks);
     $('btnClearPlans').addEventListener('click', clearCurrentSidePlans);
     $('btnCommitPhase').addEventListener('click', () => {
       void handleCommitSide().catch(console.error);
+    });
+
+    // P1-03：取消勾选逐条步进时，若正处于暂停态立即自动恢复播放
+    $('chkStepMode').addEventListener('change', () => {
+      if (!$('chkStepMode').checked && stepResolveFn) {
+        stepResolveFn();
+      }
+    });
+
+    $('btnSkipPhaseAnim').addEventListener('click', () => {
+      if (!state.battle || state.battle.stage !== 'resolving') return;
+      state.battle.skipCurrentPhaseAnim = true;
+      if (stepResolveFn) stepResolveFn();
     });
 
     $('btnRestartDraft').addEventListener('click', () => {
@@ -4516,18 +4931,22 @@
       void startBattle().catch(console.error);
     });
 
+    // 桌面与移动端均支持折叠日志栏释放战场空间
     $('btnToggleLogCollapse').addEventListener('click', () => {
       const panel = $('logPanel');
       const collapsed = panel.classList.toggle('collapsed');
+      $('mainLayout').classList.toggle('log-collapsed', collapsed);
       $('btnToggleLogCollapse').textContent = collapsed ? '展开' : '折叠';
     });
 
     $('btnToggleSettings').addEventListener('click', () => {
       syncSettingsFormFromState();
       $('settingsSnapshotNotice').classList.toggle('hidden', state.screen !== 'battle');
-      $('settingsModal').classList.remove('hidden');
+      openModalWithFocus($('settingsModal'), $('optRounding'));
     });
-    $('btnToggleGuide').addEventListener('click', () => $('guideModal').classList.remove('hidden'));
+    $('btnToggleGuide').addEventListener('click', () => {
+      openModalWithFocus($('guideModal'));
+    });
 
     $('btnResetSettings').addEventListener('click', () => {
       state.settings = { ...DEFAULT_SETTINGS };
@@ -4552,19 +4971,19 @@
       } else {
         addLog('⚙ 已保存自定义规则（当前对局保持原快照一致，新配置将于下一局生效）。', 'system');
       }
-      $('settingsModal').classList.add('hidden');
+      closeModalRestoreFocus($('settingsModal'));
     });
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        $(btn.dataset.close).classList.add('hidden');
+        closeModalRestoreFocus($(btn.dataset.close));
       });
     });
 
     ['settingsModal', 'guideModal'].forEach((modalId) => {
       $(modalId).addEventListener('click', (e) => {
         if (e.target === $(modalId)) {
-          $(modalId).classList.add('hidden');
+          closeModalRestoreFocus($(modalId));
         }
       });
     });

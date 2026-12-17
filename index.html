@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="AI 异世界：同步暗牌、移速先手与多轮攻速博弈的回合制战术对战原型。" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131826'/%3E%3Crect x='3' y='3' width='58' height='58' rx='12' fill='none' stroke='%23e2b857' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-size='34' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E" />
   <title>AI 异世界 · 同步暗牌战术对战</title>
@@ -15,17 +15,17 @@
       <div class="brand">
         <div class="brand-emblem" aria-hidden="true">⚔</div>
         <div class="brand-text">
-          <h1>AI 异世界 <span class="badge-version">v0.2 · 8角色</span></h1>
+          <h1>AI 异世界 <span class="badge-version">v0.2.1</span></h1>
           <p class="brand-sub">同步暗选 · 移速结算 · 多轮攻速战术博弈</p>
         </div>
       </div>
 
       <div class="phase-tracker" id="phaseTracker">
-        <div class="tracker-pill">
+        <div class="tracker-pill battle-only hidden" id="roundPill">
           <span class="label">回合</span>
           <strong id="roundNum">1</strong>
         </div>
-        <div class="tracker-pill">
+        <div class="tracker-pill battle-only hidden" id="phasePill">
           <span class="label">当前轮</span>
           <strong id="phaseNum">1</strong>
         </div>
@@ -33,41 +33,47 @@
           <span class="label">状态</span>
           <strong id="phaseStage">阵容编排</strong>
         </div>
-        <div class="tracker-pill subtle" title="同移速单位在同一轮中的先后手判定规则">
+        <div class="tracker-pill subtle battle-only hidden" id="tieBreakerPill" title="同移速单位在同一轮中的先后手判定规则">
           <span class="label">同速先手</span>
           <strong id="tieBreakerBadge">蓝方优先</strong>
         </div>
-        <div class="tracker-pill subtle hidden" id="seedPill" title="本局随机种子（用于复现随机事件）">
+        <div class="tracker-pill subtle battle-only hidden" id="seedPill" title="本局随机种子（用于复现随机事件）">
           <span class="label">种子</span>
           <strong id="seedValue">-</strong>
+        </div>
+        <div class="tracker-pill danger-pill hidden" id="fatiguePill" title="长期僵持或第 10 回合后回合末全体承受真实疲劳扣血">
+          <span class="label">☠️ 疲劳</span>
+          <strong id="fatigueValue">0</strong>
         </div>
       </div>
 
       <div class="top-actions">
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleSettings" title="查看或自定义对局规则">⚙ 规则设置</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 6 角色与机制速查">📖 规则速查</button>
-        <button type="button" class="btn btn-outline btn-sm" id="btnRestartDraft">↺ 重选阵容</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 8 名角色与核心机制速查">📖 规则速查</button>
+        <button type="button" class="btn btn-outline btn-sm battle-only hidden" id="btnRestartDraft">↺ 重选阵容</button>
       </div>
     </header>
 
-    <!-- 移速行动序预览条（战斗中显示） -->
-    <section class="timeline-bar hidden" id="timelineBar" aria-label="本轮移速行动序">
-      <div class="timeline-label">本轮移速序</div>
+    <!-- 移速/真实执行时间轴（战斗中显示） -->
+    <section class="timeline-bar hidden" id="timelineBar" aria-label="行动顺序时间轴">
+      <div class="timeline-label" id="timelineLabel" title="暗选期间显示基础移速顺序；开牌后固定显示本轮真实执行队列（含先制与骑手）">基础移速序</div>
       <div class="timeline-track" id="timelineTrack"></div>
       <div class="speed-controls">
-        <label class="speed-toggle" title="启用后，开牌结算每次行动会暂停，点击「下一步」继续">
+        <label class="speed-toggle" title="启用后，开牌结算每次行动暂停，由指令台「下一步」控制推进">
           <input type="checkbox" id="chkStepMode" />
           <span>逐条步进</span>
         </label>
-        <label class="speed-toggle" title="大幅缩短结算动画间隔">
-          <input type="checkbox" id="chkFastAnim" />
-          <span>快速演出</span>
-        </label>
+        <select id="selPlaySpeed" class="speed-select" aria-label="演出倍速" title="切换结算演出播放速度">
+          <option value="1">1× 正常</option>
+          <option value="2">2× 较快</option>
+          <option value="4">4× 极速</option>
+          <option value="0">⚡ 瞬时</option>
+        </select>
       </div>
     </section>
 
     <!-- 主工作区 -->
-    <main class="main-layout">
+    <main class="main-layout" id="mainLayout">
       <!-- 左侧/中央：阵容选人 或 战场舞台 -->
       <section class="stage-area">
         <!-- 1. 阵容选择阶段 -->
@@ -75,7 +81,7 @@
           <div class="draft-header">
             <div>
               <h2>⚔ 战前编队 · 选择出战角色</h2>
-              <p>选择双阵营出战单位与对战模式；支持快捷键（1-3 选技能、Tab 切单位、Enter 锁定、Esc 取消）。</p>
+              <p>选择双阵营出战单位与对战模式；战斗支持快捷键（1-3 选技能、Q/E 切单位、Ctrl+Enter 锁定、Esc 取消）。</p>
             </div>
             <div class="mode-controls">
               <div class="mode-switch" role="group" aria-label="对战模式">
@@ -96,74 +102,84 @@
                 <button type="button" class="diff-btn" data-diff="master">👑 大师</button>
               </div>
             </div>
-            <div class="ai-diff-desc" id="aiDiffDesc">标准战术：懂得基础集火、守卫与技能配合，保留适度随机性，适合日常对局。</div>
+            <div class="ai-diff-desc" id="aiDiffDesc">常规战术：懂得基础技能释放、保护残血与常见连招，保留适度随机性，适合日常对局。</div>
           </div>
 
-          <div class="preset-bar">
+          <!-- PvP 分阶段隔离编队提示条 -->
+          <div class="pvp-draft-stage-bar hidden" id="pvpDraftStageBar">
+            <span id="pvpDraftStageText">🔵 当前阶段：蓝方独立盲选（红方暂不可见，锁定后交接给红方）</span>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="btnPvpBackBlue">↺ 返回修改蓝方</button>
+          </div>
+
+          <div class="preset-bar" id="presetBar">
             <span class="preset-label">快速预设：</span>
             <button type="button" class="chip-btn" data-preset="all_stars">⚔ 全阵营 4v4（16费）</button>
-            <button type="button" class="chip-btn" data-preset="knight_trial">🐎 骑士孤勇试炼</button>
-            <button type="button" class="chip-btn" data-preset="shaman_wolf">🔮 萨满狼骑 vs 人类法盾</button>
-            <button type="button" class="chip-btn" data-preset="classic">🛡️ 经典 2v2</button>
-            <label class="blind-draft-toggle hidden" id="pvpBlindDraftWrap" title="双人同屏选人时隐藏对方已选列表，避免偷看阵容">
+            <button type="button" class="chip-btn" data-preset="knight_trial">🐎 骑士孤勇试炼（9费）</button>
+            <button type="button" class="chip-btn" data-preset="shaman_wolf">🔮 萨满狼骑 vs 法盾（10费）</button>
+            <button type="button" class="chip-btn" data-preset="classic">🛡️ 经典 2v2（6费）</button>
+            <label class="blind-draft-toggle hidden" id="pvpBlindDraftWrap" title="开启后蓝红双方分阶段独立编队并经交接幕布隔离，彻底防止窥屏">
               <input type="checkbox" id="chkPvpBlindDraft" checked />
-              <span>🎭 防窥选人</span>
+              <span>🎭 分阶段隔离盲选</span>
             </label>
           </div>
 
-          <div class="draft-grid">
+          <div class="draft-grid" id="draftGrid">
             <!-- 蓝方选人 -->
-            <div class="draft-side blue">
+            <div class="draft-side blue" id="draftSideBlue">
               <div class="side-head">
                 <h3>🔵 蓝方阵营（玩家一）</h3>
                 <div class="side-head-actions">
-                  <button type="button" class="btn btn-ghost btn-xs hidden" id="btnToggleBlueMask">👁 显示/遮盖</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btnClearBlue" title="清空蓝方已选">清空</button>
                   <button type="button" class="btn btn-ghost btn-xs" id="btnRandomBlue" title="按当前费用上限随机生成蓝方阵容">🎲 随机</button>
-                  <span class="cost-pill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">16</span></span>
+                  <span class="cost-pill" id="blueCostPill">费用 <strong id="blueCost">0</strong> / <span id="blueMaxCost">16</span></span>
                 </div>
               </div>
-              <div class="roster-pool" id="bluePool"></div>
-              <div class="selected-list-wrap">
-                <div class="selected-title" id="blueSelectedTitle">已选出战单位（点击移除）</div>
+              <!-- 已选阵容提前至角色池上方，方便一眼掌控 -->
+              <div class="selected-list-wrap top-selected">
+                <div class="selected-title" id="blueSelectedTitle">当前出战阵容（点击移除）</div>
                 <div class="selected-list" id="blueSelected"></div>
               </div>
+              <div class="roster-pool" id="bluePool"></div>
             </div>
 
             <!-- 红方选人 -->
-            <div class="draft-side red">
+            <div class="draft-side red" id="draftSideRed">
               <div class="side-head">
-                <h3>🔴 <span id="redSideTitle">敌方 AI 阵容（可自定义）</span></h3>
+                <h3>🔴 <span id="redSideTitle">敌方 AI 阵容</span></h3>
                 <div class="side-head-actions">
-                  <button type="button" class="btn btn-ghost btn-xs hidden" id="btnToggleRedMask">👁 显示/遮盖</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btnClearRed" title="清空红方已选">清空</button>
                   <button type="button" class="btn btn-ghost btn-xs" id="btnRandomRed" title="按当前费用上限随机生成红方阵容">🎲 随机对手</button>
-                  <span class="cost-pill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">16</span></span>
+                  <span class="cost-pill" id="redCostPill">费用 <strong id="redCost">0</strong> / <span id="redMaxCost">16</span></span>
                 </div>
               </div>
-              <div class="roster-pool" id="redPool"></div>
-              <div class="selected-list-wrap">
-                <div class="selected-title" id="redSelectedTitle">已选对手单位（点击移除）</div>
+              <div class="selected-list-wrap top-selected">
+                <div class="selected-title" id="redSelectedTitle">当前对手阵容（点击移除）</div>
                 <div class="selected-list" id="redSelected"></div>
               </div>
+              <div class="roster-pool" id="redPool"></div>
             </div>
           </div>
 
           <div class="draft-footer">
             <div class="draft-tip" id="draftTip">双方至少各选择 1 名角色即可开战。</div>
-            <button type="button" class="btn btn-primary btn-lg" id="btnStartBattle">⚔ 开启战斗</button>
+            <div class="draft-footer-actions">
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btnAutoTrimDraft">✂ 一键合规裁剪</button>
+              <button type="button" class="btn btn-primary btn-lg" id="btnStartBattle">⚔ 开启战斗</button>
+            </div>
           </div>
         </div>
 
         <!-- 2. 战斗舞台 -->
         <div class="battle-stage hidden" id="battleStage">
           <!-- 顶部横幅提示 -->
-          <div class="battle-banner" id="battleBanner">
+          <div class="battle-banner" id="battleBanner" aria-live="polite">
             <span class="banner-icon" aria-hidden="true">✦</span>
             <span class="banner-text" id="bannerText">请为蓝方所有可行动角色暗选本轮指令。</span>
           </div>
 
           <!-- 待触发延迟效果条 -->
           <div class="delayed-bar hidden" id="delayedBar">
-            <span class="delayed-label">⚡ 下回合初待触发</span>
+            <span class="delayed-label">⚡ 跨回合预警</span>
             <div class="delayed-list" id="delayedList"></div>
           </div>
 
@@ -185,7 +201,6 @@
                 <div class="reveal-direction" id="revealDirection"></div>
                 <div class="reveal-actor" id="revealActor"></div>
                 <div class="reveal-desc" id="revealDesc"></div>
-                <button type="button" class="btn btn-primary btn-xs hidden" id="btnNextStep">▶ 下一步</button>
               </div>
             </div>
 
@@ -199,25 +214,34 @@
             </div>
           </div>
 
-          <!-- 底部指令操作台（窄屏自动吸底） -->
+          <!-- 持久吸底指令操作台（桌面与移动端统一吸底，结算期自动切换为统一播放控制栏） -->
           <div class="command-dock" id="commandDock">
             <div class="dock-left">
               <div class="active-unit-brief" id="activeUnitBrief">
-                <div class="brief-title">点击左侧己方角色进行指令编排</div>
+                <div class="brief-title">点击己方角色进行指令编排</div>
                 <div class="brief-sub">同阵营彼此知晓行动；敌方行动将在双方锁定后同步揭晓。</div>
               </div>
               <div class="mount-actor-tabs hidden" id="mountActorTabs"></div>
               <div class="skill-deck" id="skillDeck"></div>
+              <!-- 结算阶段统一播放控制栏（始终位于可视底部） -->
+              <div class="playback-bar hidden" id="playbackBar">
+                <span class="playback-status" id="playbackStatus">正在按先制与移速顺序结算……</span>
+                <div class="playback-actions">
+                  <button type="button" class="btn btn-primary btn-sm hidden" id="btnNextStep">▶ 下一步 (Enter)</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnSkipPhaseAnim">⏩ 跳过本轮演出</button>
+                </div>
+              </div>
             </div>
 
-            <div class="dock-right">
+            <div class="dock-right" id="dockRightPlanning">
               <div class="ready-summary" id="readySummary">
                 已就绪：<strong>0 / 0</strong>
               </div>
               <div class="dock-buttons">
-                <button type="button" class="btn btn-ghost btn-sm" id="btnRepeatLast" title="沿用上一轮相同的技能与目标（若仍合法）" disabled>🔁 沿用上轮</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btnUndoPlan" title="撤销最近一次分配的指令" disabled>↶ 撤销</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="btnAutoFill" title="为剩余未编排单位自动填入普攻">⚡ 普攻补全</button>
+                <button type="button" class="btn btn-outline btn-sm hidden" id="btnCancelPending" title="取消当前正在选目标的技能">✕ 取消选招</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnRepeatLast" title="沿用上一轮相同的技能与目标（若仍合法）" disabled>🔁 沿用</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnUndoPlan" title="撤销最近一次修改并恢复原指令" disabled>↶ 撤销</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnAutoFill" title="按预计伤害智能分配普攻，减少明显溢出">⚡ 智能补全</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="btnClearPlans">清空</button>
                 <button type="button" class="btn btn-primary" id="btnCommitPhase" disabled>🔒 锁定指令并开牌</button>
               </div>
@@ -226,7 +250,7 @@
         </div>
       </section>
 
-      <!-- 右侧：实时战报与伤害算式日志（窄屏支持折叠） -->
+      <!-- 右侧：实时战报与伤害算式日志（桌面与移动端均支持折叠释放战场空间） -->
       <aside class="log-panel" id="logPanel" aria-label="战报与验算日志">
         <div class="log-header">
           <div class="log-title-wrap">
@@ -234,14 +258,14 @@
             <span class="log-count" id="logCount">1</span>
           </div>
           <div class="log-tools">
-            <button type="button" class="btn btn-ghost btn-xs mobile-only" id="btnToggleLogCollapse">折叠</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnToggleLogCollapse" title="折叠或展开战报栏">折叠</button>
             <button type="button" class="btn btn-ghost btn-xs" id="btnCopyLog" title="复制战报文本">复制</button>
             <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" title="清空日志">清空</button>
           </div>
         </div>
         <div class="log-list" id="logList" aria-live="polite">
           <div class="log-item system">
-            欢迎来到《AI 异世界》！所有结算公式全程透明，方便直接验算每一步伤害与状态。
+            欢迎来到《AI 异世界》v0.2.1！所有结算公式全程透明，方便直接验算每一步伤害与状态。
           </div>
         </div>
       </aside>
@@ -255,7 +279,7 @@
         </div>
         <div class="owner-banner hidden" id="mountOwnerBanner"></div>
         <p class="modal-sub" id="mountModalDesc">
-          座狼可在第一回合选择一名己方「哥布林」或「哥布林萨满」骑乘合体：移速取座狼，骑手攻速降为 2（哥布林禁用「躲闪」），每轮座狼与骑手可各自行动一次；所有伤害与负面效果由座狼承担，座狼阵亡后骑手独立作战。
+          座狼可在第一回合选择一名己方「哥布林」或「哥布林萨满」骑乘合体：移速取座狼，骑手攻速降为 2（哥布林禁用「躲闪」），每轮座狼与骑手可各自行动一次；所有伤害与负面效果由座狼承担，座狼阵亡后骑手独立作战（当轮已锁定行动仍会正常执行）。
         </p>
         <div class="choice-list" id="mountChoiceList"></div>
         <div class="modal-actions">
@@ -305,7 +329,7 @@
       </div>
     </div>
 
-    <!-- 通用二次确认弹窗（替代浏览器原生 confirm） -->
+    <!-- 通用二次确认弹窗 -->
     <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
       <div class="modal-card confirm-card">
         <div class="modal-header">
@@ -334,7 +358,7 @@
       </div>
     </div>
 
-    <!-- 规则设置弹窗（局内锁定快照，支持恢复默认与本地持久化） -->
+    <!-- 规则设置弹窗 -->
     <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="modal-card settings-card">
         <div class="modal-header">
@@ -359,10 +383,10 @@
           <div class="setting-row">
             <div>
               <div class="setting-name">同移速先手判定规则</div>
-              <div class="setting-desc">同一轮中双方移速相等时的先后手裁定方式。</div>
+              <div class="setting-desc">按整场累计轮次严格交替先手，消除跨回合连续同方先手。</div>
             </div>
             <select id="optTieBreaker">
-              <option value="alternate">每轮交替先手（默认）</option>
+              <option value="alternate">严格逐轮交替先手（默认）</option>
               <option value="blue">始终蓝方优先</option>
               <option value="random">每轮随机掷骰</option>
             </select>
@@ -374,7 +398,7 @@
             </div>
             <select id="optTauntLimit">
               <option value="1">每回合限 1 次（默认）</option>
-              <option value="99">无回合次数限制</option>
+              <option value="99">无上限</option>
             </select>
           </div>
           <div class="setting-row">
@@ -390,17 +414,17 @@
           <div class="setting-row">
             <div>
               <div class="setting-name">骑乘合体行动先后顺序</div>
-              <div class="setting-desc">座狼与骑手哥布林同轮出手时的结算顺序。</div>
+              <div class="setting-desc">座狼与骑手（哥布林/哥布林萨满）同轮出手时的结算顺序。</div>
             </div>
             <select id="optMountOrder">
-              <option value="wolf_first">座狼先出手 → 哥布林后出手</option>
-              <option value="goblin_first">哥布林先破血线 → 座狼后接嗜血</option>
+              <option value="wolf_first">座狼先出手 → 骑手后出手</option>
+              <option value="goblin_first">骑手先出手 → 座狼后出手</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">单方编队费用上限（仅影响选人阶段）</div>
-              <div class="setting-desc">调整每方可选角色的总费用预算。</div>
+              <div class="setting-desc">调整每方可选角色的总费用预算，超额阵容将禁止开战。</div>
             </div>
             <select id="optMaxCost">
               <option value="12">12 费</option>
@@ -429,18 +453,19 @@
         </div>
         <div class="guide-body">
           <ul>
-            <li><strong>基础规则</strong>：同步暗选、移速高→低结算、先手击杀截断后手；命中需 <code>攻击躲闪值 ≥ 目标躲闪值</code>；伤害按 <code>格挡 → 坚韧(-1) → 护盾 → 生命</code> 结算；生命上限提升时当前生命同增，下降时仅截断超出部分。</li>
-            <li><strong>⚔️ 剑士（3费·人类）</strong>：20 HP / 3 攻 / 3 攻速 / 5 移速。格挡（减伤 300% 攻）、重击（300% 攻）、被动「训练」每回合末基础攻击 +1。</li>
-            <li><strong>🛡️ 盾卫（3费·人类）</strong>：30 HP / 3 攻 / 2 攻速 / 4 移速。守卫（200% 攻永久叠盾）、嘲讽（先制优先结算，对至多 2 敌 50% 伤，命中后当轮即刻强行改向并锁定本回合剩余轮次）、被动「坚韧」单次受击 -1。</li>
-            <li><strong>🪄 魔法学徒（4费·人类）</strong>：20 HP / 4 攻 / 3 攻速 / 5 移速。魔法球（200% 伤 + 本回合移速 -2）、小闪电（下回合初移速 +∞ 触发 400% 快照伤 + 攻速 -2，双方其一提前阵亡则随机反噬己方）、被动「不靠谱的魔法」施放技能 1/3 不耗攻速、1/3 正常、1/3 失效（消耗技能次数，<strong>不消耗攻速</strong>）。</li>
-            <li><strong>🐎 骑士（6费·人类）</strong>：35 HP / 4 攻 / 3 攻速 / 7 移速。逐风（本回合攻击移速更低的敌人时基础攻击基数 +2）、追击（300% 单体，斩杀后随机 200% 追击，再斩杀随机 100% 追击，至多 3 段）、被动「孤勇」（己方仅剩骑士 1 人时固有攻/攻速/移速各 +1，且任意攻击命中回血 2，满血 100% 溢出为护盾）。</li>
-            <li><strong>👺 哥布林（2费·哥布林）</strong>：15 HP / 2 攻 / 4 攻速 / 6 移速。躲闪（下一次受击躲避值 2）、暗杀（200% 伤，躲闪值 2 可破躲闪）、被动「侵略」破血后下回合初目标生命上限 -2、自身 +2（多只叠加）。</li>
-            <li><strong>🔮 哥布林萨满（4费·哥布林）</strong>：15 HP / 3 攻 / 3 攻速 / 5 移速。诅咒魔法（200% 伤，本回合内后续每次受命中攻击生命上限 -1，单次技能最多 -4，多回合可叠加）、混乱魔法（100% 伤，强迫目标下次行动随机普攻含自身在内的队友，可跨回合）、被动「哥布林魔法」（开局公开标记 1 名敌人，其阵亡后下回合初为我方召唤 1 名哥布林）。</li>
-            <li><strong>🐺 座狼（3费·哥布林）</strong>：20 HP / 3 攻 / 2 攻速 / 6 移速。嗜血（150% 伤，目标残血则 250%）、冲锋（下回合移速 150%）、被动「骑乘」（第一回合可选 1 名哥布林或哥布林萨满合体，骑手攻速降为 2，伤害与负面全由座狼承担至阵亡）。</li>
-            <li><strong>👹 食人魔（6费·哥布林）</strong>：50 HP / 5 攻 / 3 攻速 / 3 移速。重击（300% 伤）、被动「吞食」回合末可吞食 1 名本回合阵亡的任意阵营角色，获其 50% 生命上限（单次最多 +10）。</li>
+            <li><strong>基础规则</strong>：同步暗选、移速高→低结算、先手击杀截断后手；命中需 <code>攻击命中值 ≥ 目标闪避值</code>（默认 1 ≥ 0）；伤害按 <code>格挡 → 坚韧(-1) → 护盾 → 生命</code> 结算；生命上限提升时当前生命同增，下降时仅截断超出部分。</li>
+            <li><strong>终局防僵局保障</strong>：若连续 4 回合双方均无生命损失，或对局进行至第 10 回合末起，回合末触发递增真实疲劳扣血（2/4/6…，无视护盾、坚韧与格挡）；第 20 回合末仍未分胜负则按总生命比例裁定胜负。</li>
+            <li><strong>⚔️ 剑士（3费·人类）</strong>：生命 20 / 攻击 3 / 攻速(行动点) 3 / 移速 5。格挡（减伤 300% 攻击）、重击（300% 攻击）、被动「训练」每回合末基础攻击 +1。</li>
+            <li><strong>🛡️ 盾卫（3费·人类）</strong>：生命 30 / 攻击 3 / 攻速 2 / 移速 4。守卫（200% 攻击永久叠盾）、嘲讽（先制优先结算，对至多 2 敌 50% 伤害，命中后当轮即刻强行改向并锁定本回合剩余轮次）、被动「坚韧」单次受击 -1。</li>
+            <li><strong>🪄 魔法学徒（4费·人类）</strong>：生命 20 / 攻击 4 / 攻速 3 / 移速 5。魔法球（200% 伤害 + 本回合移速 -2）、小闪电（下回合初移速 +∞ 触发 400% 快照伤 + 攻速 -2，双方其一提前阵亡则随机反噬己方）、被动「不靠谱的魔法」施放技能 1/3 不耗攻速、1/3 正常、1/3 失效（消耗技能次数，不消耗攻速）。</li>
+            <li><strong>🐎 骑士（6费·人类）</strong>：生命 35 / 攻击 4 / 攻速 3 / 移速 7。逐风（本回合攻击移速更低的敌人时基础攻击基数 +2）、追击（300% 单体，斩杀后随机 200% 追击，再斩杀随机 100% 追击，至多 3 段）、被动「孤勇」（己方仅剩骑士 1 人时固有攻/攻速/移速各 +1，且任意攻击命中回血 2，满血 100% 溢出为护盾）。</li>
+            <li><strong>👺 哥布林（2费·哥布林）</strong>：生命 15 / 攻击 2 / 攻速 4 / 移速 6。躲闪（下一次受击闪避值 2）、暗杀（200% 伤害，命中值 2 可破躲闪）、被动「侵略」破血后下回合初目标生命上限 -2、自身 +2（多只叠加）。</li>
+            <li><strong>🔮 哥布林萨满（4费·哥布林）</strong>：生命 15 / 攻击 3 / 攻速 3 / 移速 5。诅咒魔法（200% 伤害，本回合内后续每次受命中攻击生命上限 -1，单次技能最多 -4，多层叠加时单次受击同步扣除多层）、混乱魔法（100% 伤害，强迫目标下次行动随机普攻含自身在内的队友，可跨回合）、被动「哥布林魔法」（开局公开标记 1 名敌人，其阵亡后下回合初为我方召唤 1 名哥布林）。</li>
+            <li><strong>🐺 座狼（3费·哥布林）</strong>：生命 20 / 攻击 3 / 攻速 2 / 移速 6。嗜血（150% 伤害，目标残血则 250%）、冲锋（下回合移速 150%）、被动「骑乘」（第一回合可选 1 名哥布林或哥布林萨满合体，骑手攻速降为 2，伤害与负面全由座狼承担至阵亡；座狼当轮阵亡后存活骑手仍会执行本轮已锁定的指令）。</li>
+            <li><strong>👹 食人魔（6费·哥布林）</strong>：生命 50 / 攻击 5 / 攻速 3 / 移速 3。重击（300% 伤害）、被动「吞食」回合末可吞食 1 名本回合阵亡的任意阵营角色，获其 50% 生命上限（单次最多 +10）。</li>
           </ul>
           <div class="shortcut-tips">
-            <strong>⌨️ 战斗快捷键</strong>：<code>1</code>/<code>2</code>/<code>3</code> 选技能 · <code>Tab</code> 切换己方单位 · <code>Enter</code> 锁定开牌 / 步进下一步 · <code>Esc</code> 取消目标或关闭弹窗
+            <strong>⌨️ 战斗快捷键</strong>：<code>1</code>/<code>2</code>/<code>3</code> 选技能 · <code>Q</code>/<code>E</code> 切换己方单位 · <code>Ctrl+Enter</code> 锁定开牌 · <code>Enter</code> 步进下一步 · <code>Esc</code> 取消选招或关闭弹窗 · <code>Tab</code> 标准键盘焦点导航
           </div>
         </div>
         <div class="modal-actions">
