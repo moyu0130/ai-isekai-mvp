@@ -402,6 +402,92 @@ body {
   border-color: var(--border-gold);
 }
 
+/* PvE AI 挑战难度选择器 */
+.ai-difficulty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: rgba(11, 14, 22, 0.62);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+}
+
+.ai-diff-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-diff-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.diff-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.diff-btn {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.diff-btn:hover {
+  border-color: var(--gold);
+  color: var(--text-main);
+}
+
+.diff-btn:active {
+  transform: scale(0.97);
+}
+
+.diff-btn.active[data-diff="easy"] {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+
+.diff-btn.active[data-diff="normal"] {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+
+.diff-btn.active[data-diff="hard"] {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fcd34d;
+}
+
+.diff-btn.active[data-diff="master"] {
+  background: rgba(251, 113, 133, 0.18);
+  border-color: rgba(251, 113, 133, 0.65);
+  color: #fda4af;
+  box-shadow: 0 0 12px rgba(251, 113, 133, 0.22);
+}
+
+.ai-diff-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 240px;
+}
+
 .preset-bar {
   display: flex;
   align-items: center;

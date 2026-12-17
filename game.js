@@ -5,7 +5,35 @@
   // 1. 常量与全 8 角色模板定义（严格对照《基础设定 v0.2》）
   // =========================================================
   const SETTINGS_STORAGE_KEY = 'ai_isekai_settings_v2';
+  const AI_DIFF_STORAGE_KEY = 'ai_isekai_diff_v1';
   const MAX_LOG_ITEMS = 300;
+
+  const AI_DIFFICULTIES = Object.freeze({
+    easy: {
+      key: 'easy',
+      label: '🌱 轻松',
+      short: '轻松',
+      desc: '新手试手：偏保守随性，高频普攻、目标较随机，不刻意算斩杀或集火，适合熟悉规则。'
+    },
+    normal: {
+      key: 'normal',
+      label: '⚔️ 标准',
+      short: '标准',
+      desc: '常规战术：懂得基础技能释放、保护残血与常见连招，保留适度随机性，适合日常对局。'
+    },
+    hard: {
+      key: 'hard',
+      label: '🔥 困难',
+      short: '困难',
+      desc: '精算协同：同阵营伤害账本集火不溢出、绕开格挡/躲闪并派低伤破防、先制嘲讽护核与诅咒集火。'
+    },
+    master: {
+      key: 'master',
+      label: '👑 大师',
+      short: '大师',
+      desc: '读牌博弈：在精算协同上叠加历史习惯记忆与已交技能追踪，反制骑士孤勇与秒学徒诱发小闪电反噬（绝不偷看暗牌）。'
+    }
+  });
 
   const DEFAULT_SETTINGS = Object.freeze({
     rounding: 'ceil',
@@ -474,9 +502,33 @@
     }
   }
 
+  function loadPersistedAiDifficulty() {
+    try {
+      const saved = localStorage.getItem(AI_DIFF_STORAGE_KEY);
+      if (saved && AI_DIFFICULTIES[saved]) return saved;
+    } catch {
+      // 忽略受限存储
+    }
+    return 'normal';
+  }
+
+  function savePersistedAiDifficulty(diff) {
+    try {
+      localStorage.setItem(AI_DIFF_STORAGE_KEY, diff);
+    } catch {
+      // 忽略受限存储
+    }
+  }
+
+  function getActiveAiDifficulty() {
+    if (state.battle && state.battle.aiDifficulty) return state.battle.aiDifficulty;
+    return state.aiDifficulty;
+  }
+
   const state = {
     screen: 'draft',
     mode: 'pve',
+    aiDifficulty: loadPersistedAiDifficulty(),
     settings: loadPersistedSettings(),
     draft: {
       blue: ['swordsman', 'shieldbearer', 'mage_apprentice', 'knight'],
@@ -820,10 +872,17 @@
   function renderDraft() {
     const isPvp = state.mode === 'pvp';
     const blindOn = isPvp && $('chkPvpBlindDraft').checked;
+    const diffInfo = AI_DIFFICULTIES[state.aiDifficulty] || AI_DIFFICULTIES.normal;
+
+    $('aiDifficultyBar').classList.toggle('hidden', isPvp);
+    $('aiDiffDesc').textContent = diffInfo.desc;
+    document.querySelectorAll('.diff-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.diff === state.aiDifficulty);
+    });
 
     $('blueMaxCost').textContent = state.settings.maxCost;
     $('redMaxCost').textContent = state.settings.maxCost;
-    $('redSideTitle').textContent = isPvp ? '红方阵营（玩家二）' : '敌方 AI 阵容（可自定义）';
+    $('redSideTitle').textContent = isPvp ? '红方阵营（玩家二）' : `敌方 AI 阵容 · ${diffInfo.label}`;
     $('redSelectedTitle').textContent = isPvp ? '已选出战单位（点击移除）' : '已选对手单位（点击移除）';
     $('btnRandomRed').textContent = isPvp ? '🎲 随机' : '🎲 随机对手';
 
@@ -932,7 +991,7 @@
     const ready = state.draft.blue.length > 0 && state.draft.red.length > 0;
     $('btnStartBattle').disabled = !ready || isStartingBattle;
     $('draftTip').textContent = ready
-      ? `蓝方 ${state.draft.blue.length} 人${blindOn && state.draftMask.blue ? '' : ` (${calcSideCost('blue')}费)`} vs 红方 ${state.draft.red.length} 人${blindOn && state.draftMask.red ? '' : ` (${calcSideCost('red')}费)`} · 模式：${isPvp ? '双人暗牌热座 PvP' : '人机 PvE'}`
+      ? `蓝方 ${state.draft.blue.length} 人${blindOn && state.draftMask.blue ? '' : ` (${calcSideCost('blue')}费)`} vs 红方 ${state.draft.red.length} 人${blindOn && state.draftMask.red ? '' : ` (${calcSideCost('red')}费)`} · 模式：${isPvp ? '双人暗牌热座 PvP' : `人机 PvE（${diffInfo.label}）`}`
       : '请确保蓝方与红方各自至少选择 1 名出战角色。';
   }
 
@@ -1049,6 +1108,8 @@
       const token = battleTokenCounter;
       const seed = generateSeed();
       const settingsSnapshot = { ...state.settings };
+      const diffSnapshot = state.aiDifficulty;
+      const diffInfo = AI_DIFFICULTIES[diffSnapshot] || AI_DIFFICULTIES.normal;
 
       const units = [];
       ['blue', 'red'].forEach((side) => {
@@ -1070,6 +1131,12 @@
         seedLabel: seed.label,
         rng: createSeededRng(seed.num),
         settings: settingsSnapshot,
+        aiDifficulty: diffSnapshot,
+        aiMemory: {
+          bluePhase1Bursts: 0,
+          bluePhase1Checks: 0,
+          blueTargetHits: {}
+        },
         units,
         round: 1,
         phase: 1,
@@ -1103,12 +1170,12 @@
       $('seedPill').classList.remove('hidden');
       $('seedValue').textContent = seed.label;
       $('victoryModal').classList.add('hidden');
-      $('redFactionTitle').textContent = state.mode === 'pve' ? '红方阵营 (AI)' : '红方阵营 (玩家二)';
+      $('redFactionTitle').textContent = state.mode === 'pve' ? `红方阵营 (AI · ${diffInfo.short})` : '红方阵营 (玩家二)';
       $('logList').innerHTML = '';
       updateLogCount();
 
       addLog(
-        `⚔ 战斗开始！模式：${state.mode === 'pve' ? '人机 PvE' : '双人暗牌 PvP'}｜随机种子 #${seed.label}（取整：${roundingLabel()}）`,
+        `⚔ 战斗开始！模式：${state.mode === 'pve' ? `人机 PvE（难度：${diffInfo.label}）` : '双人暗牌 PvP'}｜随机种子 #${seed.label}（取整：${roundingLabel()}）`,
         'system'
       );
 
@@ -1193,9 +1260,30 @@
         if (freeRiders.length === 0) break;
 
         if (isAiSide) {
-          // AI 优先保护脆弱的哥布林萨满，其次哥布林
-          const preferred = freeRiders.find((r) => r.templateKey === 'goblin_shaman') || freeRiders[0];
-          applyMount(wolf, preferred);
+          const aiDiff = getActiveAiDifficulty();
+          if (aiDiff === 'easy') {
+            if (battleRand() < 0.5) {
+              const randRider = freeRiders[Math.floor(battleRand() * freeRiders.length)];
+              applyMount(wolf, randRider);
+            } else {
+              addLog(`🐺 ${wolf.name} 选择本局独立作战（不骑乘）。`, side);
+            }
+          } else if (aiDiff === 'master') {
+            const shaman = freeRiders.find((r) => r.templateKey === 'goblin_shaman');
+            if (shaman) {
+              applyMount(wolf, shaman);
+            } else {
+              // 若无萨满，对面爆发高时才让哥布林上狼保命，否则保留独立哥布林 4 攻速打侵略
+              const enemyBurst = getAliveFieldUnits('blue').some((e) =>
+                ['knight', 'ogre', 'swordsman', 'mage_apprentice'].includes(e.templateKey)
+              );
+              if (enemyBurst) applyMount(wolf, freeRiders[0]);
+              else addLog(`🐺 ${wolf.name} 为保留哥布林 4 攻速机动性，选择独立作战！`, side);
+            }
+          } else {
+            const preferred = freeRiders.find((r) => r.templateKey === 'goblin_shaman') || freeRiders[0];
+            applyMount(wolf, preferred);
+          }
         } else {
           lastHumanSide = side;
           const picked = await promptMountChoice(wolf, freeRiders, token);
@@ -1236,8 +1324,23 @@
         if (!isBattleValid(token)) return lastHumanSide;
         let target = null;
         if (isAiSide) {
-          // AI 优先标记最脆皮、最容易阵亡的敌方单位
-          target = [...enemies].sort((a, c) => a.hp - c.hp)[0];
+          const aiDiff = getActiveAiDifficulty();
+          if (aiDiff === 'easy') {
+            target = enemies[Math.floor(battleRand() * enemies.length)];
+          } else if (aiDiff === 'hard' || aiDiff === 'master') {
+            // 困难/大师：优先标记最易先手集火击杀的脆皮核心（避开高防盾卫）
+            const scoreMark = (e) => {
+              let sc = 45 - e.hp;
+              if (e.templateKey === 'mage_apprentice' || e.templateKey === 'goblin_shaman') sc += 14;
+              if (e.templateKey === 'swordsman' || e.templateKey === 'goblin') sc += 8;
+              if (e.templateKey === 'shieldbearer') sc -= 18;
+              if (e.templateKey === 'ogre') sc -= 20;
+              return sc;
+            };
+            target = [...enemies].sort((a, c) => scoreMark(c) - scoreMark(a))[0];
+          } else {
+            target = [...enemies].sort((a, c) => a.hp - c.hp)[0];
+          }
         } else {
           lastHumanSide = side;
           target = await promptShamanMarkChoice(shaman, enemies, token);
@@ -1845,14 +1948,548 @@
   }
 
   // =========================================================
-  // 8. 全 8 角色战术 AI 决策（使用可播种 RNG）
+  // 8. 全 8 角色四档难度 AI 决策（轻松 / 标准 / 困难 / 大师 · 绝不偷看暗牌）
   // =========================================================
+  function aiEstimateDamage(attacker, target, mult, attackDodge = 1, ignoreBlock = false) {
+    if (attackDodge < getEffectiveDodge(target)) return 0;
+    let baseAtk = attacker.atk;
+    if (
+      attacker.templateKey === 'knight' &&
+      attacker.windChaserThisRound &&
+      getEffectiveSpd(target) < getEffectiveSpd(attacker)
+    ) {
+      baseAtk += 2;
+    }
+    let dmg = calcScaledDamage(baseAtk, mult);
+    if (target.blockActive && !ignoreBlock) {
+      dmg = Math.max(0, dmg - target.atk * 3);
+    }
+    if (target.templateKey === 'shieldbearer' && dmg > 0) {
+      dmg = Math.max(0, dmg - 1);
+    }
+    return dmg;
+  }
+
+  function hasUnspentEnemyBurst(enemies) {
+    return enemies.some((e) => {
+      if (!e.alive || e.ap <= 0 || e.confused) return false;
+      if (e.templateKey === 'swordsman' && !(e.usedSkillsThisRound.heavy_strike >= 1)) return true;
+      if (e.templateKey === 'knight' && !(e.usedSkillsThisRound.pursuit >= 1)) return true;
+      if (e.templateKey === 'ogre' && !(e.usedSkillsThisRound.ogre_smash >= 1)) return true;
+      if (e.templateKey === 'wolf' && !(e.usedSkillsThisRound.bloodthirst >= 1)) return true;
+      return false;
+    });
+  }
+
+  function generateEasyAiPlans(aiActors, enemies) {
+    const b = state.battle;
+    aiActors.forEach((u) => {
+      if (u.confused) {
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'confused_attack', targets: [] };
+        return;
+      }
+      const basic = getSkillDef(u, 'basic_attack');
+      const legalEnemies = getLegalTargetsForSkill(u, basic, []).map(getUnitById).filter(Boolean);
+      if (legalEnemies.length === 0) return;
+
+      const usableSkills = UNIT_TEMPLATES[u.templateKey].skills.filter(
+        (s) => s.isSkill && canUseSkill(u, s)
+      );
+
+      // 轻松难度：约 60% 概率只用普攻且目标随机；40% 概率随机丢一个可用技能
+      if (usableSkills.length === 0 || battleRand() < 0.6) {
+        const randEnemy = legalEnemies[Math.floor(battleRand() * legalEnemies.length)];
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [randEnemy.id] };
+        return;
+      }
+
+      const sk = usableSkills[Math.floor(battleRand() * usableSkills.length)];
+      if (sk.targetType === 'self') {
+        b.plans.red[u.id] = { unitId: u.id, skillId: sk.id, targets: [u.id] };
+      } else if (sk.targetType === 'ally_single') {
+        const allies = getAliveFieldUnits('red');
+        const pick = allies[Math.floor(battleRand() * allies.length)] || u;
+        b.plans.red[u.id] = { unitId: u.id, skillId: sk.id, targets: [pick.id] };
+      } else if (sk.targetType === 'enemy_multi_2') {
+        const picked = [];
+        const taunter = getActiveTaunter(u);
+        if (taunter) picked.push(taunter.id);
+        const pool = [...enemies].sort(() => battleRand() - 0.5);
+        for (const e of pool) {
+          if (picked.length >= Math.min(2, enemies.length)) break;
+          if (!picked.includes(e.id)) picked.push(e.id);
+        }
+        b.plans.red[u.id] = { unitId: u.id, skillId: sk.id, targets: picked };
+      } else {
+        const randEnemy = legalEnemies[Math.floor(battleRand() * legalEnemies.length)];
+        b.plans.red[u.id] = { unitId: u.id, skillId: sk.id, targets: [randEnemy.id] };
+      }
+    });
+  }
+
+  function generateTacticalAiPlans(aiActors, enemies, isMaster) {
+    const b = state.battle;
+    const alliesField = getAliveFieldUnits('red');
+    const blueAllAlive = getAliveUnits('blue');
+    const blueHasBurst = hasUnspentEnemyBurst(enemies);
+    const blueAggroRate =
+      b.aiMemory && b.aiMemory.bluePhase1Checks > 0
+        ? b.aiMemory.bluePhase1Bursts / b.aiMemory.bluePhase1Checks
+        : 0.6;
+
+    // 同阵营协同共享账本（规则允许同阵营彼此知晓）
+    const plannedDmg = {};
+    const plannedBlockBroken = new Set();
+    const plannedCursed = new Set();
+    const plannedConfused = new Set();
+    const plannedShielded = new Set();
+    const plannedAggressionHit = new Set();
+    let teamPlannedTaunt = false;
+
+    const getRemEffHp = (e) => Math.max(0, e.hp + e.shield - (plannedDmg[e.id] || 0));
+    const addPlannedDmg = (e, dmg) => {
+      plannedDmg[e.id] = (plannedDmg[e.id] || 0) + dmg;
+    };
+
+    const scoreTarget = (e, attacker, isHeavyNuke = false, attackDodge = 1) => {
+      const remHp = getRemEffHp(e);
+      if (remHp <= 0) return -500; // 队友已足够斩杀，避免溢出浪费
+
+      let sc = 40 - remHp * 0.9;
+      if (remHp <= 10) sc += 22;
+
+      // 哥布林魔法标记目标：杀掉下回合免费多一只哥布林
+      if (e.goblinMarkList && e.goblinMarkList.some((m) => m.shamanSide === 'red')) {
+        sc += 36;
+      }
+
+      // 已被诅咒或本轮将挂诅咒：多段打击赚满 -4 上限
+      if (e.curses.length > 0 || plannedCursed.has(e.id)) {
+        sc += 24;
+      }
+
+      // 威胁值加权
+      sc += e.atk * Math.max(1, e.ap) * 1.5;
+
+      // 防御态规避/破防逻辑
+      const blockUp = e.blockActive && !plannedBlockBroken.has(e.id);
+      if (blockUp) {
+        sc += isHeavyNuke ? -90 : 8; // 重击严禁撞格挡；低伤单位可帮队友破格挡
+      }
+      if (getEffectiveDodge(e) >= 2) {
+        sc += attackDodge >= 2 ? 42 : -120; // 暗杀专破躲闪，普攻/重击绝不撞躲闪
+      }
+
+      // 大师级专属策略（完全基于公开信息）
+      if (isMaster) {
+        // 1) 反制小闪电：敌方魔法学徒正在引导劈红方的小闪电 -> 集火秒学徒诱发蓝方反噬！
+        const hasLiveLightning = b.pendingLightnings.some(
+          (l) => l.casterId === e.id && l.triggerRound === b.round + 1
+        );
+        if (hasLiveLightning) sc += 95;
+
+        // 2) 反制骑士「孤勇」：敌方仅剩骑士 + 1 队友时，绝不先杀队友养大骑士，优先集火骑士！
+        const blueHasKnight = blueAllAlive.some((u) => u.templateKey === 'knight');
+        if (blueHasKnight && blueAllAlive.length === 2) {
+          if (e.templateKey === 'knight') sc += 75;
+          else sc -= 55;
+        }
+      }
+
+      return sc;
+    };
+
+    // 规划优先级：盾卫/萨满/哥布林（控场与破防）→ 座狼/魔法学徒 → 剑士/骑士/食人魔（大招收割）
+    const roleOrder = {
+      shieldbearer: 1,
+      goblin_shaman: 2,
+      goblin: 3,
+      wolf: 4,
+      mage_apprentice: 5,
+      swordsman: 6,
+      knight: 7,
+      ogre: 8
+    };
+    const sortedActors = [...aiActors].sort(
+      (a, c) => (roleOrder[a.templateKey] || 9) - (roleOrder[c.templateKey] || 9)
+    );
+
+    sortedActors.forEach((u) => {
+      if (u.confused) {
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'confused_attack', targets: [] };
+        return;
+      }
+
+      const basic = getSkillDef(u, 'basic_attack');
+      const legalEnemies = getLegalTargetsForSkill(u, basic, []).map(getUnitById).filter(Boolean);
+      if (legalEnemies.length === 0) return;
+
+      // 1) 盾卫：优先先制嘲讽吸收敌方未交爆发，或精准守卫最易被集火的残血核心
+      if (u.templateKey === 'shieldbearer') {
+        const taunt = getSkillDef(u, 'taunt');
+        const guard = getSkillDef(u, 'guard');
+
+        // 若敌方仍有高爆发未交且本轮还没人嘲讽，先制嘲讽锁死两大威胁（同时可破剑士格挡！）
+        if (canUseSkill(u, taunt) && !teamPlannedTaunt && (blueHasBurst || (b.phase === 1 && enemies.length >= 2))) {
+          const picked = [];
+          const taunter = getActiveTaunter(u);
+          if (taunter) picked.push(taunter.id);
+          const threatSorted = [...enemies].sort((a, c) => {
+            const sA =
+              (a.confused ? -40 : 0) +
+              a.atk * Math.max(1, a.ap) * 2 +
+              (a.templateKey === 'knight' || a.templateKey === 'ogre' || a.templateKey === 'swordsman' ? 14 : 0) +
+              (a.blockActive ? 10 : 0);
+            const sC =
+              (c.confused ? -40 : 0) +
+              c.atk * Math.max(1, c.ap) * 2 +
+              (c.templateKey === 'knight' || c.templateKey === 'ogre' || c.templateKey === 'swordsman' ? 14 : 0) +
+              (c.blockActive ? 10 : 0);
+            return sC - sA;
+          });
+          for (const e of threatSorted) {
+            if (picked.length >= Math.min(2, enemies.length)) break;
+            if (!picked.includes(e.id)) picked.push(e.id);
+          }
+          teamPlannedTaunt = true;
+          picked.forEach((eid) => {
+            const e = getUnitById(eid);
+            if (!e) return;
+            if (e.blockActive) plannedBlockBroken.add(e.id);
+            addPlannedDmg(e, aiEstimateDamage(u, e, 0.5, 1, plannedBlockBroken.has(e.id)));
+          });
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'taunt', targets: picked };
+          return;
+        }
+
+        if (canUseSkill(u, guard)) {
+          const hitsMap = (b.aiMemory && b.aiMemory.blueTargetHits) || {};
+          const needGuard = [...alliesField]
+            .filter((a) => !plannedShielded.has(a.id))
+            .sort((a, c) => {
+              const riskA =
+                (1 - a.hp / a.maxHp) * 50 +
+                (a.hp + a.shield <= 14 ? 25 : 0) +
+                (isMaster ? (hitsMap[a.id] || 0) * 8 : 0) +
+                (a.templateKey === 'mage_apprentice' || a.templateKey === 'goblin_shaman' ? 12 : 0);
+              const riskC =
+                (1 - c.hp / c.maxHp) * 50 +
+                (c.hp + c.shield <= 14 ? 25 : 0) +
+                (isMaster ? (hitsMap[c.id] || 0) * 8 : 0) +
+                (c.templateKey === 'mage_apprentice' || c.templateKey === 'goblin_shaman' ? 12 : 0);
+              return riskC - riskA;
+            })[0];
+          if (needGuard && (needGuard.hp / needGuard.maxHp < 0.85 || blueHasBurst)) {
+            plannedShielded.add(needGuard.id);
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'guard', targets: [needGuard.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        if (t.blockActive) plannedBlockBroken.add(t.id);
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 2) 哥布林萨满：混乱点名高攻核 / 诅咒贴给己方集火目标打满 -4 上限
+      if (u.templateKey === 'goblin_shaman') {
+        const chaos = getSkillDef(u, 'chaos_magic');
+        const curse = getSkillDef(u, 'curse_magic');
+
+        if (canUseSkill(u, chaos)) {
+          const chaosTarget = [...legalEnemies]
+            .filter((e) => !e.confused && !plannedConfused.has(e.id) && getEffectiveDodge(e) <= 1 && getRemEffHp(e) > 0)
+            .sort((a, c) => {
+              const sA = a.atk * Math.max(1, a.ap) * 3 + (a.templateKey === 'ogre' || a.templateKey === 'knight' ? 18 : 0);
+              const sC = c.atk * Math.max(1, c.ap) * 3 + (c.templateKey === 'ogre' || c.templateKey === 'knight' ? 18 : 0);
+              return sC - sA;
+            })[0];
+          if (chaosTarget && (chaosTarget.atk >= 4 || b.phase === 1 || isMaster)) {
+            plannedConfused.add(chaosTarget.id);
+            if (chaosTarget.blockActive) plannedBlockBroken.add(chaosTarget.id);
+            addPlannedDmg(chaosTarget, aiEstimateDamage(u, chaosTarget, 1.0, 1));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'chaos_magic', targets: [chaosTarget.id] };
+            return;
+          }
+        }
+
+        if (canUseSkill(u, curse)) {
+          const curseTarget = [...legalEnemies]
+            .filter((e) => getEffectiveDodge(e) <= 1 && getRemEffHp(e) > 4)
+            .sort((a, c) => scoreTarget(c, u, false) + c.maxHp * 0.4 - (scoreTarget(a, u, false) + a.maxHp * 0.4))[0];
+          if (curseTarget) {
+            plannedCursed.add(curseTarget.id);
+            if (curseTarget.blockActive) plannedBlockBroken.add(curseTarget.id);
+            addPlannedDmg(curseTarget, aiEstimateDamage(u, curseTarget, 2.0, 1));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'curse_magic', targets: [curseTarget.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        if (t.blockActive) plannedBlockBroken.add(t.id);
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 3) 哥布林：精准躲闪大招 / 暗杀破闪与收割 / 普攻破格挡与分散叠侵略
+      if (u.templateKey === 'goblin') {
+        const evade = getSkillDef(u, 'evade');
+        const assassinate = getSkillDef(u, 'assassinate');
+
+        // 仅在对手仍有未交爆发且自己未受保护/血量危险时精准躲闪
+        const shouldEvade =
+          canUseSkill(u, evade) &&
+          !u.mountedOnId &&
+          u.tempDodge < 2 &&
+          !teamPlannedTaunt &&
+          blueHasBurst &&
+          (u.hp <= 12 || (isMaster && b.phase === 1 && blueAggroRate >= 0.5 && battleRand() < 0.6));
+        if (shouldEvade) {
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'evade', targets: [u.id] };
+          return;
+        }
+
+        // 优先用廉价普攻帮队友打掉蓝方格挡（不浪费暗杀）
+        const blockingEnemy = legalEnemies.find((e) => e.blockActive && !plannedBlockBroken.has(e.id));
+        if (blockingEnemy && aiActors.length >= 2) {
+          plannedBlockBroken.add(blockingEnemy.id);
+          addPlannedDmg(blockingEnemy, aiEstimateDamage(u, blockingEnemy, 1.0, 1));
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [blockingEnemy.id] };
+          return;
+        }
+
+        if (canUseSkill(u, assassinate)) {
+          // 优先用暗杀(躲闪值2)打躲闪态敌人或高优先级集火目标
+          const t = [...legalEnemies].sort(
+            (a, c) => scoreTarget(c, u, false, 2) - scoreTarget(a, u, false, 2)
+          )[0];
+          const dmg = aiEstimateDamage(u, t, 2.0, 2, plannedBlockBroken.has(t.id));
+          addPlannedDmg(t, dmg);
+          if (dmg > t.shield) plannedAggressionHit.add(`${u.id}::${t.id}`);
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'assassinate', targets: [t.id] };
+          return;
+        }
+
+        // 普攻：优先打本回合尚未触发侵略且无护盾的目标，同时兼顾集火
+        const t = [...legalEnemies].sort((a, c) => {
+          const aggA = a.shield === 0 && !plannedAggressionHit.has(`${u.id}::${a.id}`) ? 16 : 0;
+          const aggC = c.shield === 0 && !plannedAggressionHit.has(`${u.id}::${c.id}`) ? 16 : 0;
+          return scoreTarget(c, u, false) + aggC - (scoreTarget(a, u, false) + aggA);
+        })[0];
+        const dmg = aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id));
+        addPlannedDmg(t, dmg);
+        if (dmg > t.shield) plannedAggressionHit.add(`${u.id}::${t.id}`);
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 4) 座狼：精准找残血吃 250% 嗜血 / 第 2 轮为抢先手开冲锋
+      if (u.templateKey === 'wolf') {
+        const blood = getSkillDef(u, 'bloodthirst');
+        const charge = getSkillDef(u, 'charge');
+
+        if (canUseSkill(u, blood)) {
+          const bestBlood = [...legalEnemies]
+            .filter((e) => getEffectiveDodge(e) <= 1 && getRemEffHp(e) > 0)
+            .sort((a, c) => {
+              const injA = a.hp < a.maxHp || (plannedDmg[a.id] || 0) > a.shield ? 26 : 0;
+              const injC = c.hp < c.maxHp || (plannedDmg[c.id] || 0) > c.shield ? 26 : 0;
+              return scoreTarget(c, u, true) + injC - (scoreTarget(a, u, true) + injA);
+            })[0];
+          if (bestBlood && (bestBlood.hp < bestBlood.maxHp || u.ap === 1 || isMaster)) {
+            const mult = bestBlood.hp < bestBlood.maxHp ? 2.5 : 1.5;
+            addPlannedDmg(bestBlood, aiEstimateDamage(u, bestBlood, mult, 1, plannedBlockBroken.has(bestBlood.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'bloodthirst', targets: [bestBlood.id] };
+            return;
+          }
+        }
+
+        // 若敌方有骑士(速7)或高速单位，且当前已无嗜血，开冲锋下回合 9 速先手压制
+        const enemyFasterOrEqual = enemies.some((e) => getEffectiveSpd(e) >= getEffectiveSpd(u));
+        if (canUseSkill(u, charge) && !u.chargeNextRound && enemyFasterOrEqual && b.phase >= 2) {
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'charge', targets: [u.id] };
+          return;
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 5) 魔法学徒：防反噬精准挂小闪电（专劈血厚核心）/ 魔法球精准减速高速核
+      if (u.templateKey === 'mage_apprentice') {
+        const lightning = getSkillDef(u, 'mini_lightning');
+        const ball = getSkillDef(u, 'magic_ball');
+
+        if (canUseSkill(u, lightning) && u.hp >= 11) {
+          // 只劈本回合极不可能被己方打死的高血量高威胁目标，杜绝反噬
+          const safeHighValue = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) >= 14 && getEffectiveDodge(e) <= 1)
+            .sort((a, c) => c.atk * c.maxAp + c.hp * 0.5 - (a.atk * a.maxAp + a.hp * 0.5))[0];
+          if (safeHighValue) {
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'mini_lightning', targets: [safeHighValue.id] };
+            return;
+          }
+        }
+
+        if (canUseSkill(u, ball)) {
+          const t = [...legalEnemies]
+            .filter((e) => getEffectiveDodge(e) <= 1 && getRemEffHp(e) > 0)
+            .sort((a, c) => scoreTarget(c, u, true) + getEffectiveSpd(c) * 4 - (scoreTarget(a, u, true) + getEffectiveSpd(a) * 4))[0];
+          if (t) {
+            addPlannedDmg(t, aiEstimateDamage(u, t, 2.0, 1, plannedBlockBroken.has(t.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'magic_ball', targets: [t.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 6) 剑士：精准算斩杀 / 只在对手真有未交大招时读牌格挡 / 绝不拿重击撞格挡或躲闪
+      if (u.templateKey === 'swordsman') {
+        const heavy = getSkillDef(u, 'heavy_strike');
+        const block = getSkillDef(u, 'block');
+
+        // 优先斩杀（含队友已铺垫的伤害）
+        if (canUseSkill(u, heavy)) {
+          const lethal = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) > 0)
+            .find((e) => {
+              const dmg = aiEstimateDamage(u, e, 3.0, 1, plannedBlockBroken.has(e.id));
+              return dmg >= getRemEffHp(e) && getRemEffHp(e) > u.atk;
+            });
+          if (lethal) {
+            addPlannedDmg(lethal, aiEstimateDamage(u, lethal, 3.0, 1, plannedBlockBroken.has(lethal.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'heavy_strike', targets: [lethal.id] };
+            return;
+          }
+        }
+
+        // 大师/困难：追踪对手未交爆发才开格挡（对方技能交完绝不空格挡！）
+        const blockChance = isMaster ? (blueAggroRate >= 0.5 ? 0.55 : 0.35) : 0.35;
+        if (
+          canUseSkill(u, block) &&
+          !u.blockActive &&
+          !teamPlannedTaunt &&
+          blueHasBurst &&
+          (u.hp <= 15 || (b.phase === 1 && battleRand() < blockChance))
+        ) {
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'block', targets: [u.id] };
+          return;
+        }
+
+        if (canUseSkill(u, heavy)) {
+          const bestHeavy = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) > 0 && getEffectiveDodge(e) <= 1 && (!e.blockActive || plannedBlockBroken.has(e.id)))
+            .sort((a, c) => scoreTarget(c, u, true) - scoreTarget(a, u, true))[0];
+          if (bestHeavy) {
+            addPlannedDmg(bestHeavy, aiEstimateDamage(u, bestHeavy, 3.0, 1, plannedBlockBroken.has(bestHeavy.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'heavy_strike', targets: [bestHeavy.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        if (t.blockActive) plannedBlockBroken.add(t.id);
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 7) 骑士：精算「追击」连斩线，无法立刻连斩且有剩余攻速时先开「逐风」
+      if (u.templateKey === 'knight') {
+        const wind = getSkillDef(u, 'wind_chaser');
+        const pursuit = getSkillDef(u, 'pursuit');
+        const slowerEnemies = legalEnemies.filter((e) => getEffectiveSpd(e) < getEffectiveSpd(u));
+
+        // 若此刻直接用追击就能斩杀一个高价值目标并触发 2 段连斩，立刻斩杀！
+        if (canUseSkill(u, pursuit)) {
+          const instantKill = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) > 0 && getEffectiveDodge(e) <= 1 && (!e.blockActive || plannedBlockBroken.has(e.id)))
+            .sort((a, c) => scoreTarget(c, u, true) - scoreTarget(a, u, true))
+            .find((e) => aiEstimateDamage(u, e, 3.0, 1, plannedBlockBroken.has(e.id)) >= getRemEffHp(e));
+          if (instantKill && (u.windChaserThisRound || enemies.length >= 2)) {
+            addPlannedDmg(instantKill, aiEstimateDamage(u, instantKill, 3.0, 1, plannedBlockBroken.has(instantKill.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'pursuit', targets: [instantKill.id] };
+            return;
+          }
+        }
+
+        if (canUseSkill(u, wind) && !u.windChaserThisRound && u.ap >= 2 && slowerEnemies.length > 0) {
+          b.plans.red[u.id] = { unitId: u.id, skillId: 'wind_chaser', targets: [u.id] };
+          return;
+        }
+
+        if (canUseSkill(u, pursuit)) {
+          const bestTarget = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) > 0 && getEffectiveDodge(e) <= 1 && (!e.blockActive || plannedBlockBroken.has(e.id)))
+            .sort((a, c) => scoreTarget(c, u, true) - scoreTarget(a, u, true))[0];
+          if (bestTarget) {
+            addPlannedDmg(bestTarget, aiEstimateDamage(u, bestTarget, 3.0, 1, plannedBlockBroken.has(bestTarget.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'pursuit', targets: [bestTarget.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+        return;
+      }
+
+      // 8) 食人魔：重击绝不撞躲闪/格挡，精准斩杀或打残高威胁目标（配合回合末吞食！）
+      if (u.templateKey === 'ogre') {
+        const smash = getSkillDef(u, 'ogre_smash');
+        if (canUseSkill(u, smash)) {
+          const bestSmash = [...legalEnemies]
+            .filter((e) => getRemEffHp(e) > 0 && getEffectiveDodge(e) <= 1 && (!e.blockActive || plannedBlockBroken.has(e.id)))
+            .sort((a, c) => {
+              const dmgA = aiEstimateDamage(u, a, 3.0, 1, plannedBlockBroken.has(a.id));
+              const dmgC = aiEstimateDamage(u, c, 3.0, 1, plannedBlockBroken.has(c.id));
+              const killBonusA = dmgA >= getRemEffHp(a) && getRemEffHp(a) > u.atk ? 35 : 0;
+              const killBonusC = dmgC >= getRemEffHp(c) && getRemEffHp(c) > u.atk ? 35 : 0;
+              return scoreTarget(c, u, true) + killBonusC - (scoreTarget(a, u, true) + killBonusA);
+            })[0];
+          if (bestSmash) {
+            addPlannedDmg(bestSmash, aiEstimateDamage(u, bestSmash, 3.0, 1, plannedBlockBroken.has(bestSmash.id)));
+            b.plans.red[u.id] = { unitId: u.id, skillId: 'ogre_smash', targets: [bestSmash.id] };
+            return;
+          }
+        }
+
+        const t = [...legalEnemies].sort((a, c) => scoreTarget(c, u, false) - scoreTarget(a, u, false))[0];
+        addPlannedDmg(t, aiEstimateDamage(u, t, 1.0, 1, plannedBlockBroken.has(t.id)));
+        b.plans.red[u.id] = { unitId: u.id, skillId: 'basic_attack', targets: [t.id] };
+      }
+    });
+  }
+
   function generateAiPlans() {
     const b = state.battle;
     const aiActors = getRequiredPlanActors('red');
     const enemies = getAliveFieldUnits('blue');
     if (enemies.length === 0) return;
 
+    const diff = getActiveAiDifficulty();
+    if (diff === 'easy') {
+      generateEasyAiPlans(aiActors, enemies);
+      return;
+    }
+    if (diff === 'hard' || diff === 'master') {
+      generateTacticalAiPlans(aiActors, enemies, diff === 'master');
+      return;
+    }
+
+    // 默认「标准 (normal)」战术 AI
     const shieldedThisPhase = new Set();
 
     aiActors.forEach((u) => {
@@ -2096,6 +2733,23 @@
         }
       });
     });
+
+    // 合法记录已开牌的蓝方历史习惯（仅供大师 AI 后续轮次读牌使用，开牌后才可见）
+    if (state.mode === 'pve' && b.aiMemory) {
+      const burstIds = ['heavy_strike', 'pursuit', 'ogre_smash', 'assassinate', 'bloodthirst'];
+      if (b.phase === 1) b.aiMemory.bluePhase1Checks += 1;
+      let usedBurstThisPhase = false;
+      Object.values(b.plans.blue).forEach((plan) => {
+        if (burstIds.includes(plan.skillId)) usedBurstThisPhase = true;
+        plan.targets.forEach((tid) => {
+          const tu = getUnitById(tid);
+          if (tu && tu.side === 'red') {
+            b.aiMemory.blueTargetHits[tid] = (b.aiMemory.blueTargetHits[tid] || 0) + 1;
+          }
+        });
+      });
+      if (b.phase === 1 && usedBurstThisPhase) b.aiMemory.bluePhase1Bursts += 1;
+    }
 
     const activeCardIds = new Set();
     ['blue', 'red'].forEach((side) => {
@@ -2802,9 +3456,13 @@
 
       let chosen = null;
       if (isAiOgre) {
-        const best = [...availableCorpses].sort((a, c) => (c.maxHp || c.initialMaxHp) - (a.maxHp || a.initialMaxHp))[0];
-        const rawHalf = calcScaledDamage(best.maxHp > 0 ? best.maxHp : best.initialMaxHp, 0.5);
-        chosen = { corpse: best, gain: Math.min(rawHalf, maxCap) };
+        const aiDiff = getActiveAiDifficulty();
+        const pick =
+          aiDiff === 'easy'
+            ? availableCorpses[Math.floor(battleRand() * availableCorpses.length)]
+            : [...availableCorpses].sort((a, c) => (c.maxHp || c.initialMaxHp) - (a.maxHp || a.initialMaxHp))[0];
+        const rawHalf = calcScaledDamage(pick.maxHp > 0 ? pick.maxHp : pick.initialMaxHp, 0.5);
+        chosen = { corpse: pick, gain: Math.min(rawHalf, maxCap) };
       } else {
         renderBattle();
         chosen = await promptDevourChoice(ogre, availableCorpses, token);
@@ -3020,15 +3678,17 @@
     $('revealCallout').classList.add('hidden');
     renderBattle();
 
+    const diffInfo = AI_DIFFICULTIES[b.aiDifficulty] || AI_DIFFICULTIES.normal;
     const titleMap = {
-      blue: '蓝方阵营获胜！',
-      red: state.mode === 'pve' ? '红方 AI 获胜！' : '红方阵营获胜！',
+      blue: state.mode === 'pve' ? `蓝方击败了 ${diffInfo.short} AI！` : '蓝方阵营获胜！',
+      red: state.mode === 'pve' ? `红方 AI（${diffInfo.short}）获胜！` : '红方阵营获胜！',
       draw: '双方同归于尽，平局！'
     };
 
     $('victoryIcon').textContent = winner === 'blue' ? '🏆' : winner === 'red' ? '⚔️' : '⚖️';
     $('victoryTitle').textContent = titleMap[winner];
-    $('victorySummary').textContent = `历经 ${b.round} 个回合（第 ${b.phase} 轮）· 共结算 ${b.totalActionsResolved} 次行动 · 种子 #${b.seedLabel}。`;
+    $('victorySummary').textContent =
+      `${state.mode === 'pve' ? `挑战难度：${diffInfo.label} · ` : ''}历经 ${b.round} 个回合（第 ${b.phase} 轮）· 共结算 ${b.totalActionsResolved} 次行动 · 种子 #${b.seedLabel}。`;
 
     const statsEl = $('victoryStats');
     statsEl.innerHTML = '';
@@ -3782,6 +4442,16 @@
         } else {
           state.draftMask = { blue: false, red: false };
         }
+        renderDraft();
+      });
+    });
+
+    document.querySelectorAll('.diff-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const diff = btn.dataset.diff;
+        if (!AI_DIFFICULTIES[diff]) return;
+        state.aiDifficulty = diff;
+        savePersistedAiDifficulty(diff);
         renderDraft();
       });
     });
