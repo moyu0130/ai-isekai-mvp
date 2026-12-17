@@ -1040,6 +1040,30 @@ body {
   border: 1px solid rgba(45, 212, 191, 0.4);
 }
 
+.status-badge.lone-hero {
+  background: rgba(247, 215, 128, 0.2);
+  color: var(--gold-bright);
+  border: 1px solid var(--border-gold);
+}
+
+.status-badge.curse {
+  background: rgba(192, 132, 252, 0.18);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.5);
+}
+
+.status-badge.chaos {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fecdd3;
+  border: 1px solid rgba(244, 63, 94, 0.6);
+}
+
+.status-badge.goblin-mark {
+  background: rgba(74, 222, 128, 0.16);
+  color: #86efac;
+  border: 1px solid rgba(74, 222, 128, 0.5);
+}
+
 .status-badge.passive {
   background: rgba(167, 139, 250, 0.14);
   color: #c4b5fd;
