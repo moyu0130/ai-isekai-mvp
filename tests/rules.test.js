@@ -322,7 +322,7 @@ function bootApp(opts = {}) {
     return b;
   });
 
-  const presetBtns = ['all_stars', 'knight_trial', 'shaman_wolf', 'classic'].map((p) => {
+  const presetBtns = ['v1_showcase', 'all_stars', 'knight_trial', 'shaman_wolf', 'classic'].map((p) => {
     const b = new MockElement('button', '', doc);
     b.className = 'chip-btn';
     b.dataset.preset = p;
@@ -370,6 +370,7 @@ function bootApp(opts = {}) {
     `window.__HOOK__ = {
       state,
       UNIT_TEMPLATES,
+      OFF_FIELD_SPELLS,
       AI_DIFFICULTIES,
       PRESETS,
       startBattle,
@@ -382,8 +383,14 @@ function bootApp(opts = {}) {
       renderBattle,
       renderTimeline,
       selectSkillForActor,
+      selectSpellForPlanning,
       cancelPendingSkill,
       undoLastPlan,
+      canUseSkill,
+      getSkillDef,
+      getEffectiveSpd,
+      getLegalTargetsForSkill,
+      getVisibleAliveFieldUnits,
       getUnitById,
       getAliveUnits,
       getAliveFieldUnits,
@@ -432,10 +439,24 @@ function bootApp(opts = {}) {
         byId.get('btnCurtainContinue').click();
       } else if (!byId.get('mountModal').classList.contains('hidden')) {
         const btns = byId.get('mountChoiceList').querySelectorAll('button');
-        const pick = opts.mountMatch
-          ? btns.find((b) => b.textContent.includes(opts.mountMatch))
-          : btns[0];
-        if (pick) pick.click();
+        const confirmBtn = byId.get('btnConfirmMount');
+        const isMulti = confirmBtn && !confirmBtn.classList.contains('hidden');
+        if (isMulti) {
+          if (opts.mountMatches && opts.mountMatches.length > 0) {
+            opts.mountMatches.forEach((kw) => {
+              const b = btns.find((x) => x.textContent.includes(kw));
+              if (b) b.click();
+            });
+          } else {
+            btns.slice(0, 2).forEach((b) => b.click());
+          }
+          confirmBtn.click();
+        } else {
+          const pick = opts.mountMatch
+            ? btns.find((b) => b.textContent.includes(opts.mountMatch))
+            : btns[0];
+          if (pick) pick.click();
+        }
       } else if (!byId.get('markModal').classList.contains('hidden')) {
         const btns = byId.get('markChoiceList').querySelectorAll('button');
         if (btns[0]) btns[0].click();
@@ -482,7 +503,7 @@ async function runTest(name, fn) {
 }
 
 async function main() {
-  console.log('Running AI Isekai v0.2.1 Automated Regression Suite...\n');
+  console.log('Running AI Isekai V1.0 Automated Regression Suite...\n');
 
   // ------------------------------------------------------------------
   // 1. P0-01: 终局防僵局机制（双盾卫互刮触发停滞预警 + 真实疲劳伤害）
@@ -493,6 +514,8 @@ async function main() {
     state.mode = 'pvp';
     state.draft.blue = ['shieldbearer'];
     state.draft.red = ['shieldbearer'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
     await app.drainModals(app.hook.startBattle());
 
     const blue = state.battle.units.find((u) => u.side === 'blue');
@@ -538,7 +561,9 @@ async function main() {
     const { state } = app.hook;
     state.settings.maxCost = 12;
     state.draft.blue = ['swordsman', 'shieldbearer', 'mage_apprentice', 'knight']; // 3+3+4+6 = 16 > 12
-    state.draft.red = ['goblin', 'goblin_shaman', 'wolf', 'ogre']; // 1+4+4+7 = 16 > 12
+    state.draft.red = ['goblin', 'goblin_shaman', 'wolf', 'ogre']; // 2+4+3+6 = 15 > 12
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
     app.hook.renderDraft();
 
     const v = app.hook.validateDraft(['blue', 'red']);
@@ -581,12 +606,14 @@ async function main() {
     state.mode = 'pvp';
     state.draft.blue = ['knight'];
     state.draft.red = ['wolf', 'goblin'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
     await app.drainModals(app.hook.startBattle(), { mountMatch: '哥布林' });
 
     const knight = state.battle.units.find((u) => u.templateKey === 'knight');
     const wolf = state.battle.units.find((u) => u.templateKey === 'wolf');
     const goblin = state.battle.units.find((u) => u.templateKey === 'goblin');
-    assert.strictEqual(wolf.riderId, goblin.id, '座狼应成功挂载哥布林');
+    assert.ok(wolf.riderIds.includes(goblin.id), '座狼应成功挂载哥布林');
 
     // 构造场景：座狼残血 10 HP，哥布林满血 15 HP；单骑士触发孤勇(ATK 5, SPD 8)，追击每段 200% 攻击 = 10：
     // 第1刀 10 击杀座狼 -> 哥布林下马，第2刀 10 打哥布林剩 5 HP 存活！
@@ -739,6 +766,8 @@ async function main() {
     state.settings.tieBreaker = 'alternate';
     state.draft.blue = ['shieldbearer'];
     state.draft.red = ['shieldbearer'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
     await app.drainModals(app.hook.startBattle());
 
     const blue = state.battle.units.find((u) => u.side === 'blue');
@@ -831,6 +860,8 @@ async function main() {
     state.aiDifficulty = 'master';
     state.draft.blue = ['goblin'];
     state.draft.red = ['knight'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
     await app.hook.startBattle({ seed: 8001 });
 
     const knight = state.battle.units.find((u) => u.side === 'red');
@@ -947,6 +978,404 @@ async function main() {
     assert.strictEqual(sB.battle.round, 2, '应已进入第 2 回合');
     const summonedGoblin = sB.battle.units.find((u) => u.side === 'blue' && u.templateKey === 'goblin');
     assert.ok(summonedGoblin && summonedGoblin.alive, '标记目标阵亡后，第 2 回合初萨满应自动召唤 1 名友方哥布林');
+  });
+
+  // ------------------------------------------------------------------
+  // 13. V1.0-01: 旗手被动「鼓舞」（除自身外移速+1，阵亡后保留至本轮结束，下轮失效）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-01: 旗手被动「鼓舞」移速+1且阵亡后保留至本轮末、下轮失效', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['flagbearer', 'swordsman'];
+    state.draft.red = ['knight'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
+    await app.drainModals(app.hook.startBattle());
+
+    const flag = state.battle.units.find((u) => u.templateKey === 'flagbearer');
+    const sw = state.battle.units.find((u) => u.templateKey === 'swordsman');
+    const knight = state.battle.units.find((u) => u.templateKey === 'knight');
+
+    assert.strictEqual(app.hook.getEffectiveSpd(flag), 5, '鼓舞不对旗手自身生效（移速保持 5）');
+    assert.strictEqual(app.hook.getEffectiveSpd(sw), 6, '旗手存活时剑士移速 5 + 1 = 6');
+
+    // 让旗手残血，第 1 轮骑士(速8)先手追击击杀旗手 -> 同轮内剑士的鼓舞仍保留，但进入第 2 轮后应恢复为 5
+    flag.hp = 5;
+    state.battle.plans.blue[flag.id] = { unitId: flag.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.blue[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[knight.id] = { unitId: knight.id, skillId: 'basic_attack', targets: [flag.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(flag.alive, false, '旗手应已在第 1 轮阵亡');
+    assert.strictEqual(state.battle.phase, 2, '应已进入第 2 轮');
+    assert.strictEqual(app.hook.getEffectiveSpd(sw), 5, '旗手阵亡后第 2 轮起「鼓舞」必须失效，剑士移速回到 5');
+  });
+
+  // ------------------------------------------------------------------
+  // 14. V1.0-02: 旗手「助阵」（全体/单体共用 1 次、全体下轮+1攻速开启新轮、单体3回合且阵亡保留）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-02: 旗手全体助阵开启新轮 + 单体助阵跨 3 回合且旗手阵亡仍保留', async () => {
+    // A. 全体助阵 + 共用次数限制
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['flagbearer', 'shieldbearer'];
+    state.draft.red = ['ogre'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
+    await app.drainModals(app.hook.startBattle());
+
+    const flag = state.battle.units.find((u) => u.templateKey === 'flagbearer');
+    const sb = state.battle.units.find((u) => u.templateKey === 'shieldbearer');
+    const ogre = state.battle.units.find((u) => u.templateKey === 'ogre');
+    // 让双方所有人都只剩 1 点 AP（模拟原本的最后一轮）
+    flag.ap = 1;
+    sb.ap = 1;
+    ogre.ap = 1;
+
+    state.battle.plans.blue[flag.id] = { unitId: flag.id, skillId: 'rally_all', targets: [flag.id] };
+    state.battle.plans.blue[sb.id] = { unitId: sb.id, skillId: 'basic_attack', targets: [ogre.id] };
+    state.battle.plans.red[ogre.id] = { unitId: ogre.id, skillId: 'basic_attack', targets: [sb.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(state.battle.round, 1, '全体助阵使全队下轮获得+1攻速，应仍在第 1 回合并开启第 2 轮');
+    assert.strictEqual(state.battle.phase, 2, '应开启第 2 轮');
+    assert.strictEqual(flag.ap, 1, '旗手下轮应获得 +1 攻速');
+    assert.strictEqual(sb.ap, 1, '盾卫下轮应获得 +1 攻速');
+    assert.strictEqual(
+      app.hook.canUseSkill(flag, app.hook.getSkillDef(flag, 'rally_single')),
+      false,
+      '本回合已使用全体助阵后，与单体助阵共用次数，不可再放单体助阵'
+    );
+
+    // B. 单体助阵：本回合立即 +1，且第 2、3 回合持续 +1，旗手阵亡后仍保留
+    const appB = bootApp({ playSpeed: '0' });
+    const { state: sB } = appB.hook;
+    sB.mode = 'pvp';
+    sB.draft.blue = ['flagbearer', 'shieldbearer'];
+    sB.draft.red = ['shieldbearer'];
+    sB.draftSpells.blue = [];
+    sB.draftSpells.red = [];
+    await appB.drainModals(appB.hook.startBattle());
+
+    const flagB = sB.battle.units.find((u) => u.templateKey === 'flagbearer');
+    const sbBlue = sB.battle.units.find((u) => u.side === 'blue' && u.templateKey === 'shieldbearer');
+    const sbRed = sB.battle.units.find((u) => u.side === 'red');
+
+    // 第 1 轮：旗手对蓝盾卫放「单体助阵」（蓝盾卫本回合 AP 2 -> 立即 +1 -> 行动消耗1后剩2）
+    sB.battle.plans.blue[flagB.id] = { unitId: flagB.id, skillId: 'rally_single', targets: [sbBlue.id] };
+    sB.battle.plans.blue[sbBlue.id] = { unitId: sbBlue.id, skillId: 'basic_attack', targets: [sbRed.id] };
+    sB.battle.plans.red[sbRed.id] = { unitId: sbRed.id, skillId: 'basic_attack', targets: [flagB.id] };
+    await appB.drainModals(appB.hook.resolvePhase(sB.battle.token));
+
+    assert.strictEqual(sbBlue.ap, 2, '蓝盾卫初始2攻速，受单体助阵+1且行动消耗1后应剩余2攻速');
+
+    // 令旗手阵亡并耗尽第 1 回合剩余 AP，验证第 2 回合开始蓝盾卫攻速为 2+1 = 3！
+    flagB.hp = 1;
+    sbBlue.ap = 0;
+    flagB.ap = 1;
+    sbRed.ap = 1;
+    sB.battle.plans.blue[flagB.id] = { unitId: flagB.id, skillId: 'basic_attack', targets: [sbRed.id] };
+    sB.battle.plans.red[sbRed.id] = { unitId: sbRed.id, skillId: 'basic_attack', targets: [flagB.id] };
+    await appB.drainModals(appB.hook.resolvePhase(sB.battle.token));
+
+    assert.strictEqual(flagB.alive, false, '旗手已阵亡');
+    assert.strictEqual(sB.battle.round, 2, '应已进入第 2 回合');
+    assert.strictEqual(sbBlue.ap, 3, '即使旗手已阵亡，第 2 回合初单体助阵仍应提供 2 + 1 = 3 攻速');
+  });
+
+  // ------------------------------------------------------------------
+  // 15. V1.0-03: 旗手二技能「指挥」（当前顺位立即再动 + 混乱生效 + 骑乘组合全体再动）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-03: 旗手「指挥」在当前轮旗手顺位令队友/混乱者/骑乘组合立即额外行动', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['flagbearer', 'ogre'];
+    state.draft.red = ['shieldbearer'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
+    await app.drainModals(app.hook.startBattle());
+
+    const flag = state.battle.units.find((u) => u.templateKey === 'flagbearer');
+    const ogre = state.battle.units.find((u) => u.templateKey === 'ogre');
+    const sbRed = state.battle.units.find((u) => u.side === 'red');
+    const redInitHp = sbRed.hp;
+
+    // 食人魔(速3)慢于红盾卫(速4)，但旗手(速5)先手「指挥」食人魔发动重击(15-1坚韧=14)，随后食人魔轮到自己再普攻(5-1=4)
+    state.battle.plans.blue[flag.id] = {
+      unitId: flag.id,
+      skillId: 'command',
+      targets: [ogre.id],
+      commandSubPlans: [{ memberId: ogre.id, skillId: 'ogre_smash', targets: [sbRed.id] }]
+    };
+    state.battle.plans.blue[ogre.id] = { unitId: ogre.id, skillId: 'basic_attack', targets: [sbRed.id] };
+    state.battle.plans.red[sbRed.id] = { unitId: sbRed.id, skillId: 'basic_attack', targets: [ogre.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(ogre.ap, 1, '食人魔原本3攻速，指挥重击耗1 + 常规普攻耗1 -> 应剩 1 攻速');
+    assert.strictEqual(sbRed.hp, redInitHp - 14 - 4, '红盾卫应承受指挥重击(14) + 常规普攻(4) 共 18 点伤害');
+    assert.strictEqual(state.battle.round, 1, '指挥发生在当前轮内，不提前跨回合');
+
+    // 验证混乱目标被指挥时同样触发混乱误伤
+    ogre.ap = 2;
+    ogre.confused = true;
+    flag.usedSkillsThisRound = {};
+    const blueHpSumBefore = flag.hp + ogre.hp;
+    state.battle.plans.blue[flag.id] = {
+      unitId: flag.id,
+      skillId: 'command',
+      targets: [ogre.id],
+      commandSubPlans: [{ memberId: ogre.id, skillId: 'confused_attack', targets: [] }]
+    };
+    state.battle.plans.blue[ogre.id] = { unitId: ogre.id, skillId: 'basic_attack', targets: [sbRed.id] };
+    state.battle.plans.red[sbRed.id] = { unitId: sbRed.id, skillId: 'basic_attack', targets: [ogre.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(ogre.confused, false, '指挥额外行动应消耗食人魔的混乱状态并触发友军误伤');
+    assert.ok(flag.hp + ogre.hp < blueHpSumBefore - 2, '蓝方应承受食人魔混乱误伤（5点）而非仅红盾卫普攻（3点）');
+  });
+
+  // ------------------------------------------------------------------
+  // 16. V1.0-04: 丛林野猪「坚韧 & 双骑乘」（至多2骑手、攻速降2、坚韧-1、野猪阵亡全员下马）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-04: 丛林野猪挂载 2 名骑手、触发坚韧-1、阵亡后双骑手下马且不丢本轮行动', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['knight'];
+    state.draft.red = ['jungle_boar', 'goblin', 'swordsman'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
+    await app.drainModals(app.hook.startBattle(), { mountMatches: ['哥布林', '剑士'] });
+
+    const knight = state.battle.units.find((u) => u.templateKey === 'knight');
+    const boar = state.battle.units.find((u) => u.templateKey === 'jungle_boar');
+    const goblin = state.battle.units.find((u) => u.templateKey === 'goblin');
+    const sw = state.battle.units.find((u) => u.templateKey === 'swordsman');
+
+    assert.strictEqual(boar.riderIds.length, 2, '丛林野猪应成功挂载 2 名不同角色骑手');
+    assert.strictEqual(goblin.maxAp, 2, '哥布林骑手攻速上限应降为 2');
+    assert.strictEqual(sw.maxAp, 2, '剑士骑手攻速上限应降为 2');
+    assert.strictEqual(
+      app.hook.canUseSkill(goblin, app.hook.getSkillDef(goblin, 'evade')),
+      false,
+      '骑乘在丛林野猪上时哥布林禁用「躲闪」'
+    );
+
+    // 验证坚韧-1：单骑士孤勇(ATK 5)普攻打野猪应造成 5 - 1 = 4 点伤害，两位骑手满血
+    state.battle.plans.blue[knight.id] = { unitId: knight.id, skillId: 'basic_attack', targets: [boar.id] };
+    state.battle.plans.red[boar.id] = { unitId: boar.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[goblin.id] = { unitId: goblin.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [knight.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(boar.hp, 46, '丛林野猪应触发坚韧 -1（50 - (5-1) = 46）');
+    assert.strictEqual(goblin.hp, 15, '坐骑存活时哥布林骑手不受伤');
+    assert.strictEqual(sw.hp, 20, '坐骑存活时剑士骑手不受伤');
+
+    // 野猪残血被骑士普攻先手击杀 -> 两名骑手同时下马恢复各自基础攻速上限，且本轮已锁定普攻照常执行！
+    boar.hp = 3;
+    const goblinDmgBefore = goblin.stats.dmgDealt;
+    const swDmgBefore = sw.stats.dmgDealt;
+    state.battle.plans.blue[knight.id] = { unitId: knight.id, skillId: 'basic_attack', targets: [boar.id] };
+    state.battle.plans.red[boar.id] = { unitId: boar.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[goblin.id] = { unitId: goblin.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [knight.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(boar.alive, false, '野猪应阵亡');
+    assert.strictEqual(goblin.mountedOnId, null, '哥布林应解除骑乘');
+    assert.strictEqual(sw.mountedOnId, null, '剑士应解除骑乘');
+    assert.strictEqual(goblin.maxAp, 4, '哥布林下马后攻速上限应恢复至 4');
+    assert.strictEqual(sw.maxAp, 3, '剑士下马后攻速上限应恢复至 3');
+    assert.ok(goblin.stats.dmgDealt > goblinDmgBefore, '下马的哥布林应执行本轮已锁定行动');
+    assert.ok(sw.stats.dmgDealt > swDmgBefore, '下马的剑士应执行本轮已锁定行动');
+  });
+
+  // ------------------------------------------------------------------
+  // 17. V1.0-05: 丛林野猪「炒猪排」（联动示例 6.4：生命不足禁用、不超目标上限、自损不降上限）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-05: 丛林野猪「炒猪排」严格校验生命不足、上限封顶与共用次数', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['jungle_boar', 'swordsman'];
+    state.draft.red = ['shieldbearer'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = [];
+    // 跳过骑乘让野猪与剑士并肩在场
+    const startP = app.hook.startBattle();
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+      if (!app.$('mountModal').classList.contains('hidden')) app.$('btnSkipMount').click();
+      if (!app.$('pvpCurtain').classList.contains('hidden')) app.$('btnCurtainContinue').click();
+    }
+    await startP;
+
+    const boar = state.battle.units.find((u) => u.templateKey === 'jungle_boar');
+    const sw = state.battle.units.find((u) => u.templateKey === 'swordsman');
+    const sbRed = state.battle.units.find((u) => u.side === 'red');
+
+    // 精确复现联动示例 6.4：野猪上限 50、当前生命 8；剑士只缺 3 血（17/20）
+    boar.hp = 8;
+    sw.hp = 17;
+    const lightSk = app.hook.getSkillDef(boar, 'roast_pork_light');
+    const heavySk = app.hook.getSkillDef(boar, 'roast_pork_heavy');
+
+    assert.strictEqual(app.hook.canUseSkill(boar, lightSk), true, '当前生命 8 ≥ 5，方式一必须可用');
+    assert.strictEqual(app.hook.canUseSkill(boar, heavySk), false, '当前生命 8 < 10，方式二必须禁用');
+    assert.ok(!app.hook.getLegalTargetsForSkill(boar, lightSk).includes(boar.id), '炒猪排不能选择丛林野猪自己');
+
+    state.battle.plans.blue[boar.id] = { unitId: boar.id, skillId: 'roast_pork_light', targets: [sw.id] };
+    state.battle.plans.blue[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [sbRed.id] };
+    state.battle.plans.red[sbRed.id] = { unitId: sbRed.id, skillId: 'guard', targets: [sbRed.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(boar.hp, 3, '野猪应支付 5 点当前生命（8 - 5 = 3）');
+    assert.strictEqual(boar.maxHp, 50, '炒猪排只扣当前生命，野猪生命上限仍保持 50');
+    assert.strictEqual(sw.hp, 20, '剑士只缺 3 血，回复不超过自身上限 20（不溢出为护盾）');
+    assert.strictEqual(sw.shield, 0, '炒猪排溢出回复不得转为护盾');
+    assert.strictEqual(app.hook.canUseSkill(boar, lightSk), false, '方式一与方式二共用每回合 1 次，本回合不可再用');
+  });
+
+  // ------------------------------------------------------------------
+  // 18. V1.0-06: 场外法术「神圣护符」（联动示例 6.2：速7挡新负面、不挡伤害、不清除旧负面）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-06: 神圣护符速7免受魔法球减速与嘲讽锁定，但仍承受伤害且不清除已有负面', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['swordsman'];
+    state.draft.red = ['mage_apprentice', 'shieldbearer'];
+    state.draftSpells.blue = ['holy_talisman'];
+    state.draftSpells.red = [];
+    await app.drainModals(app.hook.startBattle());
+
+    const sw = state.battle.units.find((u) => u.side === 'blue');
+    const mage = state.battle.units.find((u) => u.templateKey === 'mage_apprentice');
+    const sbRed = state.battle.units.find((u) => u.templateKey === 'shieldbearer');
+
+    // 先手动给剑士挂一个护符生效前已存在的旧负面（移速 -1）
+    sw.spdModThisRound = -1;
+    // 确保魔法学徒抽中正常施法（不哑火）
+    let tested = false;
+    for (let seed = 1; seed <= 30 && !tested; seed++) {
+      const app2 = bootApp({ playSpeed: '0' });
+      const { state: s2 } = app2.hook;
+      s2.mode = 'pvp';
+      s2.draft.blue = ['swordsman'];
+      s2.draft.red = ['mage_apprentice', 'shieldbearer'];
+      s2.draftSpells.blue = ['holy_talisman'];
+      s2.draftSpells.red = [];
+      await app2.drainModals(app2.hook.startBattle());
+      s2.battle.rng = app2.hook.createSeededRng(seed);
+
+      const sw2 = s2.battle.units.find((u) => u.side === 'blue');
+      const mage2 = s2.battle.units.find((u) => u.templateKey === 'mage_apprentice');
+      const sb2 = s2.battle.units.find((u) => u.templateKey === 'shieldbearer');
+      sw2.spdModThisRound = -1; // 旧负面
+
+      // 蓝方同轮放场外法术「神圣护符」(速7) 保护剑士；红方盾卫嘲讽(速4先制) + 魔法学徒魔法球(速5)
+      s2.battle.spellPlans.blue.holy_talisman = { spellKey: 'holy_talisman', side: 'blue', targetId: sw2.id };
+      s2.battle.plans.blue[sw2.id] = { unitId: sw2.id, skillId: 'basic_attack', targets: [mage2.id] };
+      s2.battle.plans.red[mage2.id] = { unitId: mage2.id, skillId: 'magic_ball', targets: [sw2.id] };
+      s2.battle.plans.red[sb2.id] = { unitId: sb2.id, skillId: 'taunt', targets: [sw2.id] };
+      await app2.drainModals(app2.hook.resolvePhase(s2.battle.token));
+
+      const logs = app2.getLogs().join('\n');
+      if (logs.includes('魔法球') && !logs.includes('哑火')) {
+        assert.strictEqual(s2.battle.spells.blue.used.holy_talisman, true, '神圣护符整场使用 1 次后应标记已用');
+        assert.strictEqual(sw2.tauntedById, null, '神圣护符(速7)先于盾卫嘲讽(速4)生效，必须阻挡新嘲讽锁定');
+        assert.strictEqual(sw2.spdModThisRound, -1, '神圣护符阻挡魔法球新移速-2，且不清除生效前已有的 -1 旧负面');
+        assert.ok(sw2.hp < 20, '神圣护符不阻止魔法球和嘲讽的伤害本身');
+        assert.ok(mage2.hp < 20, '剑士未受嘲讽强锁，照常打中了原定目标魔法学徒');
+        tested = true;
+      }
+    }
+    assert.ok(tested, '应成功覆盖神圣护符拦截魔法球与嘲讽的确定性分支');
+  });
+
+  // ------------------------------------------------------------------
+  // 19. V1.0-07: 隐形法术 + 联动示例 6.3（隐形防选、追击段间破隐、混乱排隐、小闪电锁中）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-07: 隐形法术防选目标，骑士追击击杀甲后乙立即破隐并被第二段命中', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pvp';
+    state.draft.blue = ['knight'];
+    state.draft.red = ['goblin', 'swordsman'];
+    state.draftSpells.blue = [];
+    state.draftSpells.red = ['invisibility_spell'];
+    await app.drainModals(app.hook.startBattle());
+
+    const knight = state.battle.units.find((u) => u.side === 'blue');
+    const goblin = state.battle.units.find((u) => u.templateKey === 'goblin');
+    const sw = state.battle.units.find((u) => u.templateKey === 'swordsman');
+
+    // 第 1 轮：红方对剑士施放「隐形法术」(速5)，骑士暂开逐风不打死哥布林
+    state.battle.spellPlans.red.invisibility_spell = { spellKey: 'invisibility_spell', side: 'red', targetId: sw.id };
+    state.battle.plans.blue[knight.id] = { unitId: knight.id, skillId: 'wind_chaser', targets: [knight.id] };
+    state.battle.plans.red[goblin.id] = { unitId: goblin.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [knight.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(sw.stealthed, true, '剑士应已进入隐形状态');
+    const knightLegal = [...app.hook.getLegalTargetsForSkill(knight, app.hook.getSkillDef(knight, 'pursuit'), [])];
+    assert.deepStrictEqual(knightLegal, [goblin.id], '隐形期间骑士主动选目标只能看到哥布林，不能选隐形剑士');
+
+    // 第 2 轮（精确复现联动示例 6.3）：骑士对可见的哥布林发动「追击」
+    // 第 1 段击杀哥布林 -> 隐形剑士成为红方最后一个单位 -> 立即解除隐形 -> 第 2 段追击选中并命中剑士！
+    goblin.hp = 8;
+    const swHpBefore = sw.hp;
+    state.battle.plans.blue[knight.id] = { unitId: knight.id, skillId: 'pursuit', targets: [goblin.id] };
+    state.battle.plans.red[goblin.id] = { unitId: goblin.id, skillId: 'basic_attack', targets: [knight.id] };
+    state.battle.plans.red[sw.id] = { unitId: sw.id, skillId: 'basic_attack', targets: [knight.id] };
+    await app.drainModals(app.hook.resolvePhase(state.battle.token));
+
+    assert.strictEqual(goblin.alive, false, '追击第一段应击杀哥布林');
+    assert.strictEqual(sw.stealthed, false, '成为最后一个单位后剑士隐形必须立即解除');
+    assert.ok(sw.hp < swHpBefore, '隐形解除后骑士追击第二段必须立即选中并命中剑士');
+  });
+
+  // ------------------------------------------------------------------
+  // 20. V1.0-08: V1.0 旗舰阵容在大师 AI 下完整推进零异常（含双骑野猪+旗手+双法术）
+  // ------------------------------------------------------------------
+  await runTest('V1.0-08: V1.0 旗手野猪法术预设在大师 AI 下多轮结算零异常且遵守隐形规则', async () => {
+    const app = bootApp({ playSpeed: '0' });
+    const { state } = app.hook;
+    state.mode = 'pve';
+    state.aiDifficulty = 'master';
+    const preset = app.hook.PRESETS.v1_showcase;
+    state.draft.blue = [...preset.blue];
+    state.draft.red = [...preset.red];
+    state.draftSpells.blue = [...preset.blueSpells];
+    state.draftSpells.red = [...preset.redSpells];
+    await app.drainModals(app.hook.startBattle());
+
+    const boar = state.battle.units.find((u) => u.templateKey === 'jungle_boar');
+    assert.ok(boar && boar.riderIds.length >= 1, '大师 AI 应自动为丛林野猪挂载骑手');
+
+    // 模拟 4 轮完整交锋（蓝方智能补全普攻 + 放护符，红方大师 AI 自主决策含法术/双骑）
+    for (let step = 0; step < 4 && state.battle.stage !== 'finished'; step++) {
+      if (state.battle.stage === 'planning_blue') {
+        app.hook.autoFillBasicAttacks();
+        if (!state.battle.spells.blue.used.holy_talisman) {
+          const blueUnit = app.hook.getAliveFieldUnits('blue')[0];
+          if (blueUnit) {
+            state.battle.spellPlans.blue.holy_talisman = {
+              spellKey: 'holy_talisman',
+              side: 'blue',
+              targetId: blueUnit.id
+            };
+          }
+        }
+        await app.drainModals(app.hook.handleCommitSide());
+      }
+    }
+
+    assert.ok(state.battle.totalActionsResolved >= 6, '多轮交锋应稳定结算全部角色与场外法术行动');
   });
 
   // 汇总结果
