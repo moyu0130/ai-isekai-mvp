@@ -53,6 +53,7 @@
           <button type="button" class="mode-capsule-btn active" id="btnSwitchSandbox">🗺️ 棋盘沙盘 V1.0</button>
           <button type="button" class="mode-capsule-btn" id="btnSwitchArena">⚔️ 经典竞技场</button>
         </div>
+        <button type="button" class="btn btn-outline btn-sm tutorial-trigger-btn" id="btnStartTutorial" title="开启分步交互式新手引导与精简教学局">🎓 新手引导</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleSettings" title="查看或自定义对局规则">⚙ 规则设置</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 10 名角色、2 张场外法术与核心机制速查">📖 规则速查</button>
         <button type="button" class="btn btn-outline btn-sm battle-only hidden" id="btnRestartDraft">↺ 重选阵容</button>
@@ -518,9 +519,13 @@
     </div>
   </div>
 
+  <!-- 悬浮非阻塞新手引导卡片 -->
+  <aside id="tutorialDock" class="tutorial-dock hidden" role="region" aria-label="新手引导"></aside>
+
   <script src="game.js"></script>
   <script src="sandbox-map.js"></script>
   <script src="sandbox-engine.js"></script>
+  <script src="tutorial.js"></script>
   <script src="sandbox-ui.js"></script>
 </body>
 </html>

@@ -109,6 +109,50 @@
       if (!ui.game) initNewSandboxGame();
       else renderSandbox();
     }
+    window.TutorialGuide?.onUiUpdated?.(ui.activeMode);
+  }
+
+  function startTutorialScenario() {
+    ui.activeMode = 'sandbox';
+    $('btnSwitchSandbox')?.classList.add('active');
+    $('btnSwitchArena')?.classList.remove('active');
+    $('sandboxApp')?.classList.remove('hidden');
+    $('mainLayout')?.classList.add('hidden');
+    $('timelineBar')?.classList.add('hidden');
+    $('phaseTracker')?.classList.add('hidden');
+
+    const g = Eng.createSandboxGame({
+      mode: 'pve',
+      aiDifficulty: 'easy',
+      startingElixir: 20,
+      BASE_HP: 60,
+      BASE_DEF: 0,
+      hiddenMineCount: 0,
+      seed: 2026
+    });
+    ui.game = g;
+    ui.viewerSide = 'blue';
+    ui.pendingSpellKey = null;
+    ui.mountPickMode = null;
+    ui.orderMode = 'move';
+    ui.showConfig = false;
+
+    const bKnight = Eng.buyUnit(g, 'blue', 'knight', 'M2').flag;
+    Eng.buyUnit(g, 'blue', 'swordsman', 'H');
+    Eng.buyUnit(g, 'blue', 'shieldbearer', 'H');
+    Eng.buySpell(g, 'blue', 'holy_talisman');
+
+    Eng.buyUnit(g, 'red', 'goblin', 'M7');
+    Eng.buyUnit(g, 'red', 'swordsman', 'M8');
+    Eng.buyUnit(g, 'red', 'shieldbearer', 'G');
+
+    Eng.spawnOrdinaryMine(g, 'M5');
+    Eng.startNextRound(g, { skipAutoSpawn: true });
+    Eng.addSandboxLog(g, '🎓 已加载【3 旗精简教学局】：中路 M5 刷新了普通矿场，推荐指挥 M2 骑士抢矿！', 'blue', 'M2', 'round');
+
+    ui.selectedFlagId = bKnight?.id || null;
+    ui.selectedNodeId = 'M5';
+    renderSandbox();
   }
 
   function getReachableForSelected() {
@@ -411,6 +455,25 @@
     const visibleLogs = g.logs.filter((l) => l.visibility === 'all' || l.visibility === side).slice(-60).reverse();
     const logsHtml = visibleLogs.map((l) => `<div class="sb-log-item ${l.category}">[R${l.round}] ${l.text}</div>`).join('');
 
+    const showTutBanner = Boolean(
+      window.TutorialGuide &&
+      !window.TutorialGuide.isBannerDismissed() &&
+      !window.TutorialGuide.isOpen()
+    );
+    const tutorialBannerHtml = showTutBanner ? `
+      <div class="tutorial-banner" id="sbTutorialBanner">
+        <div class="tutorial-banner-text">
+          <strong>🎓 第一次上手觉得规则有点复杂？</strong>
+          <span>可以开启 1 分钟分步新手引导，或直接进入只有 3 支小旗的精简教学局边玩边学！</span>
+        </div>
+        <div class="sandbox-hud-group">
+          <button type="button" class="btn btn-primary btn-xs" id="sbBannerStartGuide">▶ 开启新手引导</button>
+          <button type="button" class="btn btn-outline btn-xs" id="sbBannerStartDemo">🎮 3 旗精简教学局</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="sbBannerDismiss">✕ 不再提示</button>
+        </div>
+      </div>
+    ` : '';
+
     // 胜负横幅
     const victoryBanner = g.stage === 'finished' ? `
       <div class="sb-card" style="border-color:#facc15;background:rgba(250,204,21,0.12)">
@@ -424,6 +487,7 @@
 
     root.innerHTML = `
       ${hudHtml}
+      ${tutorialBannerHtml}
       ${configDrawerHtml}
       ${victoryBanner}
       <div class="sandbox-workspace">
@@ -487,6 +551,7 @@
     `;
 
     bindSandboxEvents(root);
+    window.TutorialGuide?.onUiUpdated?.(ui.activeMode);
   }
 
   function bindSandboxEvents(root) {
@@ -522,6 +587,18 @@
 
     root.querySelector('#sbBtnRestart')?.addEventListener('click', () => initNewSandboxGame());
     root.querySelector('#sbBtnPlayAgain')?.addEventListener('click', () => initNewSandboxGame());
+    root.querySelector('#sbBannerStartGuide')?.addEventListener('click', () => {
+      window.TutorialGuide?.open('sandbox', 0);
+      renderSandbox();
+    });
+    root.querySelector('#sbBannerStartDemo')?.addEventListener('click', () => {
+      startTutorialScenario();
+      window.TutorialGuide?.open('sandbox', 1);
+    });
+    root.querySelector('#sbBannerDismiss')?.addEventListener('click', () => {
+      window.TutorialGuide?.dismissBanner();
+      renderSandbox();
+    });
 
     // 点击节点：若选中己方小旗且节点在可达范围则直接下达行军/脱战，否则查看节点情报
     root.querySelectorAll('.sb-node-group').forEach((el) => {
@@ -535,6 +612,7 @@
           const type = engaged || ui.orderMode === 'retreat' ? 'retreat' : 'move';
           const res = Eng.submitFlagOrder(g, side, flag.id, { type, path: reachable[nid] });
           if (!res.ok) Eng.addSandboxLog?.(g, `⚠️ ${res.reason}`, side);
+          else window.TutorialGuide?.notifyAction?.('move');
           ui.orderMode = 'move';
         }
         renderSandbox();
@@ -642,9 +720,16 @@
       if (!ui.selectedFlagId || !Eng.getFlagById(g, ui.selectedFlagId)?.members.some((m) => m.alive)) {
         ui.selectedFlagId = nextFlags[0]?.id || null;
       }
+      window.TutorialGuide?.notifyAction?.('commit');
       renderSandbox();
     });
   }
+
+  window.SandboxUIController = {
+    startTutorialScenario,
+    getActiveMode: () => ui.activeMode,
+    switchTopMode
+  };
 
   // 绑定顶栏模式切换按钮并在浏览器默认展示棋盘沙盘 V1.0
   $('btnSwitchSandbox')?.addEventListener('click', () => switchTopMode('sandbox'));
