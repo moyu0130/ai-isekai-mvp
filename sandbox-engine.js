@@ -19,12 +19,12 @@
 
   const DEFAULT_SANDBOX_CONFIG = Object.freeze({
     FIRST_PLAYER: 'blue',
-    BASE_HP: 60, // 原稿待定：默认 60 便于测试攻城；设为 null 则大本营不可摧毁（仅全灭胜）
-    BASE_DEF: 1, // 原稿待定：默认每次受击减伤 1
-    BASE_GARRISON_BONUS: 2, // 原稿待定：回合初己方基地驻军获 +2 护盾（封顶 6）
+    BASE_HP: 150, // 已确定：双方大本营初始均为 150 生命
+    BASE_DEF: 0, // 默认 0：每次攻城普攻固定减伤
+    BASE_GARRISON_BONUS: 0, // 默认 0：不额外提高驻军属性
     startingElixir: 40, // 可选 40 或 50
-    nodeCapacity: 3, // 每方非基地单格容量（建议 2~3）
-    hiddenMineCount: 1, // 隐秘废弃矿场数量（建议第 1 回合 1 个）
+    nodeCapacity: Infinity, // 已确定：全图每格均无数量上限
+    hiddenMineCount: 1, // 默认第 1 回合 1 个隐秘废弃矿场
     rounding: 'ceil',
     aiDifficulty: 'normal', // easy | normal | hard | master
     mode: 'pve', // pve | pvp
@@ -290,8 +290,10 @@
       tauntedById: null,
       windChaserThisRound: false,
       loneHeroActive: false,
+      loneHeroApGrantedRound: 0,
       curses: [],
       confused: false,
+      hasUsedMark: false,
       goblinMarkList: [],
       rallySingleBuffs: [],
       usedSkillsThisRound: {},
@@ -299,6 +301,7 @@
       devoured: false,
       flagId: null,
       isRider: false,
+      combatParticipatedThisRound: false,
       trainingStacks: 0,
       stats: { dmgDealt: 0, kills: 0 }
     };
@@ -348,6 +351,7 @@
       aggressionRecords: [],
       fallenThisRound: [],
       vision: { blue: null, red: null },
+      stalemateHints: [],
       events: [],
       logs: []
     };
@@ -430,19 +434,39 @@
     return out;
   }
 
-  function refreshLoneHeroStates(game) {
+  function isNodeInCombat(game, nid) {
+    const b = getFlagsAtNode(game, nid, 'blue').length > 0;
+    const r = getFlagsAtNode(game, nid, 'red').length > 0;
+    const n = getFlagsAtNode(game, nid, 'neutral').length > 0;
+    const blueOnRedBase = b && nid === game.bases.red.nodeId && game.bases.red.hp !== null && game.bases.red.hp > 0;
+    const redOnBlueBase = r && nid === game.bases.blue.nodeId && game.bases.blue.hp !== null && game.bases.blue.hp > 0;
+    return ((b ? 1 : 0) + (r ? 1 : 0) + (n ? 1 : 0)) >= 2 || blueOnRedBase || redOnBlueBase;
+  }
+
+  // §7.2：孤勇只统计「同格战斗中」己方存活战斗单位（含已移动与选脱战，不含基地与观望守军），同回合不重复加 AP
+  function refreshLoneHeroForNode(game, nid) {
+    const inCombat = isNodeInCombat(game, nid);
     ['blue', 'red'].forEach((side) => {
-      const aliveUnits = getSideAllAliveUnits(game, side);
-      const isSolo = aliveUnits.length === 1;
-      aliveUnits.forEach((u) => {
+      const nodeFlags = getFlagsAtNode(game, nid, side);
+      const aliveUnitsHere = [];
+      nodeFlags.forEach((f) => {
+        f.members.forEach((m) => {
+          if (m.alive) aliveUnitsHere.push(m);
+        });
+      });
+      const isSoloCombat = inCombat && aliveUnitsHere.length === 1;
+      aliveUnitsHere.forEach((u) => {
         if (u.templateKey !== 'knight') return;
-        if (isSolo && !u.loneHeroActive) {
+        if (isSoloCombat && !u.loneHeroActive) {
           u.loneHeroActive = true;
           u.atk += 1;
           u.maxAp += 1;
-          u.ap += 1;
+          if (u.loneHeroApGrantedRound !== game.round) {
+            u.ap += 1;
+            u.loneHeroApGrantedRound = game.round;
+          }
           u.spd += 1;
-        } else if (!isSolo && u.loneHeroActive) {
+        } else if (!isSoloCombat && u.loneHeroActive) {
           u.loneHeroActive = false;
           u.atk = Math.max(1, u.atk - 1);
           u.maxAp = Math.max(1, u.maxAp - 1);
@@ -453,49 +477,71 @@
     });
   }
 
-  function refreshStealthStates(game) {
+  function refreshLoneHeroStates(game) {
+    MapMod.NODE_IDS.forEach((nid) => refreshLoneHeroForNode(game, nid));
+  }
+
+  // §7.4：「最后一个单位」仅按目标所在战场的己方存活小旗判定（骑乘整旗算1；基地/其他格不计；离开战斗时不主动清除）
+  function refreshStealthForNode(game, nid) {
+    if (!isNodeInCombat(game, nid)) return;
     ['blue', 'red'].forEach((side) => {
-      const aliveFlags = getPlayerFlags(game, side);
-      if (aliveFlags.length === 1 && aliveFlags[0].stealthed) {
-        aliveFlags[0].stealthed = false;
+      const flagsHere = getFlagsAtNode(game, nid, side);
+      if (flagsHere.length === 1 && flagsHere[0].stealthed) {
+        flagsHere[0].stealthed = false;
         addSandboxLog(
           game,
-          `👁️ ${getPrimaryUnit(aliveFlags[0]).name} 已成为己方最后一个单位，「隐形」立即解除！`,
+          `👁️ ${getPrimaryUnit(flagsHere[0]).name} 在 ${nid} 战场已成为己方最后一个单位，「隐形」立即解除！`,
           'all',
-          aliveFlags[0].nodeId,
+          nid,
           'magic'
         );
       }
     });
   }
 
-  function refreshFlagbearerInspire(game) {
-    ['blue', 'red'].forEach((side) => {
-      const ids = [];
-      getPlayerFlags(game, side).forEach((f) => {
-        f.members.forEach((m) => {
-          if (m.alive && m.templateKey === 'flagbearer') ids.push(m.id);
-        });
-      });
-      game.phaseAliveFlagbearerIds[side] = ids;
-    });
+  function refreshStealthStates(game) {
+    MapMod.NODE_IDS.forEach((nid) => refreshStealthForNode(game, nid));
   }
 
-  function getUnitEffectiveSpd(game, flag, unit) {
+  // §7.2：鼓舞仅对同格参战队友生效（旗手阵亡后保留至当前轮结束）
+  function refreshFlagbearerInspire(game) {
+    const byNode = {};
+    MapMod.NODE_IDS.forEach((nid) => {
+      byNode[nid] = { blue: [], red: [] };
+      ['blue', 'red'].forEach((side) => {
+        getFlagsAtNode(game, nid, side).forEach((f) => {
+          f.members.forEach((m) => {
+            if (m.alive && m.templateKey === 'flagbearer') byNode[nid][side].push(m.id);
+          });
+        });
+      });
+    });
+    game.phaseAliveFlagbearerIds = byNode;
+  }
+
+  function getUnitEffectiveSpd(game, flag, unit, combatNodeId = null) {
     const u = unit || getPrimaryUnit(flag);
     if (!u) return 0;
     const basePart = Math.round(u.spd * u.spdMultThisRound) + u.spdModThisRound;
     let inspire = 0;
-    if (flag.side === 'blue' || flag.side === 'red') {
-      const liveIds = game.phaseAliveFlagbearerIds[flag.side] || [];
+    if (combatNodeId && flag.nodeId === combatNodeId && isNodeInCombat(game, combatNodeId) && (flag.side === 'blue' || flag.side === 'red')) {
+      const nodeMap = game.phaseAliveFlagbearerIds[combatNodeId];
+      const liveIds = (nodeMap && nodeMap[flag.side]) || [];
       inspire = liveIds.filter((fid) => fid !== u.id).length;
     }
     return Math.max(0, basePart + inspire);
   }
 
-  function getFlagEffectiveSpd(game, flag) {
+  function getFlagEffectiveSpd(game, flag, combatNodeId = null) {
     const host = getPrimaryUnit(flag);
-    return getUnitEffectiveSpd(game, flag, host);
+    return getUnitEffectiveSpd(game, flag, host, combatNodeId);
+  }
+
+  // §2.2 & §7.1：棋盘行军与脱战步数仅取单位或坐骑的基础移速，不受鼓舞/冲锋/孤勇/魔法球影响
+  function getFlagMoveRange(flag) {
+    const host = getPrimaryUnit(flag);
+    if (!host) return 1;
+    return MapMod.getMoveRange(host.baseSpd ?? UNIT_TEMPLATES[host.templateKey].spd);
   }
 
   // =========================================================
@@ -610,6 +656,23 @@
         set.add(f.nodeId);
       }
     });
+    return set;
+  }
+
+  // §8.3 信息保护：规划移动路径与可达预览仅基于己方当前视野内的已知敌占格，严禁泄露视野外隐藏敌军
+  function getKnownBlockingNodesForSide(game, observerSide) {
+    const v = game.vision[observerSide] || computeVision(game, observerSide);
+    const set = new Set();
+    v.visibleNodes.forEach((nid) => {
+      if (game.flags.some((f) => f.nodeId === nid && isFlagAlive(f) && f.side !== observerSide)) {
+        set.add(nid);
+      }
+    });
+    const enemyBaseNode = observerSide === 'blue' ? game.bases.red.nodeId : game.bases.blue.nodeId;
+    const enemyBaseSide = observerSide === 'blue' ? 'red' : 'blue';
+    if (game.bases[enemyBaseSide].hp !== null && game.bases[enemyBaseSide].hp > 0) {
+      set.add(enemyBaseNode);
+    }
     return set;
   }
 
@@ -746,12 +809,18 @@
     return avail[idx];
   }
 
-  function spawnOrdinaryMine(game, nodeId = null) {
-    const occupied = new Set([
+  function getQuestOccupiedNodes(game) {
+    return new Set([
       ...game.ordinaryMines.filter((m) => m.active).map((m) => m.nodeId),
       ...game.hiddenMines.filter((hm) => hm.active).map((hm) => hm.nodeId),
-      ...game.watchtowers.filter((t) => t.active).map((t) => t.nodeId)
+      ...game.watchtowers.filter((t) => t.active).map((t) => t.nodeId),
+      ...game.flags.filter((f) => isFlagAlive(f)).map((f) => f.nodeId)
     ]);
+  }
+
+  function spawnOrdinaryMine(game, nodeId = null) {
+    if (game.ordinaryMines.filter((m) => m.active).length >= 2 && !nodeId) return null;
+    const occupied = getQuestOccupiedNodes(game);
     const targetNode = nodeId || spawnMineOnPool(game, MapMod.MINE_CANDIDATE_NODES, occupied);
     if (!targetNode) return null;
     game.seq += 1;
@@ -770,11 +839,7 @@
   }
 
   function spawnHiddenMine(game, nodeId = null) {
-    const occupied = new Set([
-      ...game.ordinaryMines.filter((m) => m.active).map((m) => m.nodeId),
-      ...game.hiddenMines.filter((hm) => hm.active).map((hm) => hm.nodeId),
-      ...game.watchtowers.filter((t) => t.active).map((t) => t.nodeId)
-    ]);
+    const occupied = getQuestOccupiedNodes(game);
     const targetNode = nodeId || spawnMineOnPool(game, MapMod.MINE_CANDIDATE_NODES, occupied);
     if (!targetNode) return null;
     game.seq += 1;
@@ -813,17 +878,8 @@
   }
 
   function spawnWatchtower(game, nodeId = null) {
-    const occupied = new Set([
-      ...game.watchtowers.filter((t) => t.active).map((t) => t.nodeId),
-      ...game.ordinaryMines.filter((m) => m.active).map((m) => m.nodeId),
-      ...game.hiddenMines.filter((hm) => hm.active).map((hm) => hm.nodeId)
-    ]);
-    let targetNode = nodeId || spawnMineOnPool(game, MapMod.TOWER_CANDIDATE_NODES, occupied);
-    if (!targetNode) {
-      // 若全部候选点刚好与矿重合，则仅排重哨塔自身
-      const towerOcc = new Set(game.watchtowers.filter((t) => t.active).map((t) => t.nodeId));
-      targetNode = spawnMineOnPool(game, MapMod.TOWER_CANDIDATE_NODES, towerOcc);
-    }
+    const occupied = getQuestOccupiedNodes(game);
+    const targetNode = nodeId || spawnMineOnPool(game, MapMod.TOWER_CANDIDATE_NODES, occupied);
     if (!targetNode) return null;
     game.seq += 1;
     const towerId = `tower_${game.seq}`;
@@ -896,6 +952,7 @@
         u.tauntedById = null;
         u.spdModThisRound = 0;
         u.windChaserThisRound = false;
+        u.combatParticipatedThisRound = false;
         u.curses = [];
 
         if (u.rallySingleBuffs && u.rallySingleBuffs.length > 0) {
@@ -917,23 +974,11 @@
           u.spdMultThisRound = 1.0;
         }
       });
-
-      // 大本营驻防加成（仅原型可配，封顶 6 护盾防无限刷盾）
-      if (
-        game.config.BASE_GARRISON_BONUS &&
-        (f.side === 'blue' || f.side === 'red') &&
-        f.nodeId === game.bases[f.side].nodeId
-      ) {
-        const host = f.members[0];
-        if (host && host.alive && host.shield < game.config.BASE_GARRISON_BONUS * 3) {
-          host.shield += game.config.BASE_GARRISON_BONUS;
-        }
-      }
     });
 
     refreshFlagbearerInspire(game);
 
-    // Stage 2：跨回合效果（只结算一次）
+    // Stage 2：到期效果（确认召唤 / 单体助阵已于上方处理 / 小闪电 / 侵略）
     const dueSummons = game.pendingSummons.filter((s) => s.summonRound === game.round);
     game.pendingSummons = game.pendingSummons.filter((s) => s.summonRound !== game.round);
     dueSummons.forEach((sm) => {
@@ -967,9 +1012,12 @@
 
       let targetInfo = origInfo;
       if (backlash) {
-        const candidates = getPlayerFlags(game, lt.casterSide).filter((f) => !f.stealthed);
-        if (candidates.length === 0) return;
-        const pickFlag = candidates[Math.floor(nextRand(game) * candidates.length)];
+        // §7.5：反噬只从原施法格可见己方存活部队中随机选取，空池则落空
+        const pool = getPlayerFlags(game, lt.casterSide).filter(
+          (f) => !f.stealthed && (!lt.castNodeId || f.nodeId === lt.castNodeId)
+        );
+        if (pool.length === 0) return;
+        const pickFlag = pool[Math.floor(nextRand(game) * pool.length)];
         targetInfo = { flag: pickFlag, unit: getPrimaryUnit(pickFlag) };
       }
 
@@ -1006,30 +1054,30 @@
       game.aggressionRecords = [];
     }
 
-    // Stage 3：任务刷新与矿场开始阶段持续产出
-    if (game.round === 1 && !setupOpts.skipAutoSpawn) {
-      if (game.ordinaryMines.length === 0) {
-        for (let i = 0; i < 2; i++) spawnOrdinaryMine(game);
+    // Stage 3：任务刷新与产出（先普通矿场，再隐秘矿场，最后哨塔；补刷缺额下回合初重试）
+    const dueRespawns = game.mineRespawnQueue.filter((q) => q.respawnAtRound <= game.round);
+    const futureRespawns = game.mineRespawnQueue.filter((q) => q.respawnAtRound > game.round);
+    const remainingRespawns = [];
+    dueRespawns.forEach((q) => {
+      const spawned = spawnOrdinaryMine(game);
+      if (!spawned && game.ordinaryMines.filter((m) => m.active).length < 2) {
+        remainingRespawns.push({ ...q, respawnAtRound: game.round + 1 });
       }
+    });
+    game.mineRespawnQueue = [...futureRespawns, ...remainingRespawns];
+
+    if (game.round === 1 && !setupOpts.skipAutoSpawn) {
+      const needMines = 2 - game.ordinaryMines.filter((m) => m.active).length;
+      for (let i = 0; i < needMines; i++) spawnOrdinaryMine(game);
       if (game.hiddenMines.length === 0 && game.config.hiddenMineCount > 0) {
         for (let i = 0; i < game.config.hiddenMineCount; i++) spawnHiddenMine(game);
       }
     }
 
     if (game.round === 15 && !setupOpts.skipAutoSpawn) {
-      const activeTowers = game.watchtowers.filter((t) => t.active).length;
-      if (activeTowers === 0) {
-        spawnWatchtower(game);
-        spawnWatchtower(game);
-      }
+      const needTowers = 2 - game.watchtowers.filter((t) => t.active).length;
+      for (let i = 0; i < needTowers; i++) spawnWatchtower(game);
     }
-
-    // 到期补刷检查
-    const dueRespawns = game.mineRespawnQueue.filter((q) => q.respawnAtRound <= game.round);
-    game.mineRespawnQueue = game.mineRespawnQueue.filter((q) => q.respawnAtRound > game.round);
-    dueRespawns.forEach(() => {
-      spawnOrdinaryMine(game);
-    });
 
     // 已占领且无争夺的普通矿场在回合开始支付 2 费并扣 1 次
     game.ordinaryMines.forEach((m) => {
@@ -1085,24 +1133,12 @@
     return { ok: true };
   }
 
+  // 全图各格均无小旗数量上限，行军仅取基础移速、且仅依据己方当前可见敌占格
   function getLegalMoveTargets(game, flag) {
     if (!isFlagAlive(flag)) return {};
-    const spd = getFlagEffectiveSpd(game, flag);
-    const steps = MapMod.getMoveRange(spd);
-    const blocking = getBlockingNodesForSide(game, flag.side);
-    const rawPaths = MapMod.getReachablePaths(flag.nodeId, steps, blocking);
-
-    // 非大本营格按配置检查我方容量
-    const valid = {};
-    Object.entries(rawPaths).forEach(([nid, path]) => {
-      const nodeMeta = MapMod.NODES[nid];
-      if (!nodeMeta.isBase) {
-        const myCountHere = getFlagsAtNode(game, nid, flag.side).length;
-        if (myCountHere >= game.config.nodeCapacity) return;
-      }
-      valid[nid] = path;
-    });
-    return valid;
+    const steps = getFlagMoveRange(flag);
+    const knownBlocking = getKnownBlockingNodesForSide(game, flag.side);
+    return MapMod.getReachablePaths(flag.nodeId, steps, knownBlocking);
   }
 
   function submitFlagOrder(game, side, flagId, order) {
@@ -1141,7 +1177,28 @@
     if (!tf || tf.side !== side || !isFlagAlive(tf)) {
       return { ok: false, reason: '法术必须指定存活的己方单位' };
     }
+    if (spellKey === 'invisibility_spell' && isNodeInCombat(game, tf.nodeId)) {
+      const alliesHere = getFlagsAtNode(game, tf.nodeId, side);
+      if (alliesHere.length <= 1) {
+        return { ok: false, reason: '独自参战者不能新施放隐形法术' };
+      }
+    }
     game.orders[side].spells[spellKey] = { spellKey, side, targetFlagId };
+    return { ok: true };
+  }
+
+  // §7.3 资源冲突校验：同一角色常规行动与指挥额外行动不得争用同一个每回合限 1 次技能
+  function validateCommandResourceConflict(actor, normalPlan, commandPlan) {
+    if (!normalPlan || !commandPlan) return { ok: true };
+    const skN = getSkillDef(actor, normalPlan.skillId);
+    const skC = getSkillDef(actor, commandPlan.skillId);
+    if (!skN || !skC) return { ok: true };
+    if (skN.isSkill && skN.limitPerRound < Infinity && getSkillUsageKey(skN) === getSkillUsageKey(skC)) {
+      return {
+        ok: false,
+        reason: `${actor.name} 的常规行动与指挥额外行动争用每回合限次技能「${skN.name}」`
+      };
+    }
     return { ok: true };
   }
 
@@ -1290,7 +1347,17 @@
       game.aggressionRecords.push({ goblinId: attackerUnit.id, targetId: targetUnit.id });
     }
 
-    // 孤勇命中回血 + 溢盾
+    if (attackerUnit && attackerUnit.alive) {
+      attackerUnit.combatParticipatedThisRound = true;
+    }
+    if (targetUnit && targetUnit.alive) {
+      targetUnit.combatParticipatedThisRound = true;
+    }
+    if (hpLost > 0 && game.combats[targetFlag.nodeId]) {
+      game.combats[targetFlag.nodeId].hpLostThisRound = true;
+    }
+
+    // 孤勇命中回血 + 溢盾（仅限于当前同格战斗中的敌方单位命中）
     if (attackerUnit && attackerUnit.alive && attackerUnit.templateKey === 'knight' && attackerUnit.loneHeroActive && isEnemyAttack) {
       const missing = Math.max(0, attackerUnit.maxHp - attackerUnit.hp);
       const healAmt = Math.min(2, missing);
@@ -1333,8 +1400,9 @@
     unit.confused = false;
     unit.windChaserThisRound = false;
 
+    const currentCombatId = game.combats[flag.nodeId]?.combatId || null;
     if (killerUnit && killerUnit.side !== unit.side) killerUnit.stats.kills += 1;
-    game.fallenThisRound.push({ unitId: unit.id, nodeId: flag.nodeId });
+    game.fallenThisRound.push({ unitId: unit.id, nodeId: flag.nodeId, combatId: currentCombatId });
 
     game.flags.forEach((f) => {
       f.members.forEach((m) => {
@@ -1342,20 +1410,24 @@
       });
     });
 
-    // 哥布林萨满开局标记召唤登记
+    // 哥布林萨满首次战斗标记召唤登记：仅当目标在原战斗中阵亡时触发
     if (unit.goblinMarkList && unit.goblinMarkList.length > 0) {
-      unit.goblinMarkList.forEach((mk) => {
-        game.pendingSummons.push({
-          side: mk.shamanSide,
-          summonRound: game.round + 1
-        });
-      });
+      if (currentCombatId) {
+        unit.goblinMarkList
+          .filter((mk) => mk.combatId === currentCombatId)
+          .forEach((mk) => {
+            game.pendingSummons.push({
+              side: mk.shamanSide,
+              summonRound: game.round + 1
+            });
+          });
+      }
       unit.goblinMarkList = [];
     }
 
     addSandboxLog(game, `💀 ${unit.name} 于 ${flag.nodeId} 阵亡。`, 'all', flag.nodeId, 'kill');
 
-    // 若阵亡的是坐骑主单位且尚有存活骑手：骑手下马为独立小旗，当轮已锁定状态保留，攻速恢复基础上限
+    // 若阵亡的是坐骑主单位且尚有存活骑手：骑手下马为独立小旗，组合护盾/隐形/护符不复制到骑手
     if (!unit.isRider && flag.members.length > 1 && flag.members[0].id === unit.id) {
       const survivingRiders = flag.members.slice(1).filter((r) => r.alive);
       flag.members = [unit];
@@ -1363,6 +1435,7 @@
       survivingRiders.forEach((r) => {
         r.isRider = false;
         r.maxAp = r.baseMaxAp;
+        r.shield = 0;
         game.seq += 1;
         const rf = {
           id: `flag_${flag.side}_${game.seq}`,
@@ -1374,7 +1447,7 @@
           retreatingThisRound: flag.retreatingThisRound,
           retreatPath: [...flag.retreatPath],
           stealthed: false,
-          holyProtectedThisRound: flag.holyProtectedThisRound,
+          holyProtectedThisRound: false,
           foughtThisRound: flag.foughtThisRound
         };
         r.flagId = rf.id;
@@ -1382,9 +1455,41 @@
       });
     }
 
-    refreshFlagbearerInspire(game);
-    refreshStealthStates(game);
-    refreshLoneHeroStates(game);
+    refreshFlagbearerInspire(game, flag.nodeId);
+    refreshStealthForNode(game, flag.nodeId);
+    refreshLoneHeroForNode(game, flag.nodeId);
+  }
+
+  function getEnemyBaseTargetAtNode(game, nodeId, side) {
+    const enemySide = side === 'blue' ? 'red' : side === 'red' ? 'blue' : null;
+    if (!enemySide) return null;
+    const base = game.bases[enemySide];
+    if (!base || base.nodeId !== nodeId || base.hp === null || base.hp <= 0) return null;
+    return { targetId: `BASE_${base.nodeId}`, baseSide: enemySide, nodeId: base.nodeId };
+  }
+
+  function resolveBaseTargetSide(game, targetId) {
+    if (targetId === `BASE_${game.bases.blue.nodeId}` || targetId === 'BASE_H') return 'blue';
+    if (targetId === `BASE_${game.bases.red.nodeId}` || targetId === 'BASE_G') return 'red';
+    return null;
+  }
+
+  function applyBaseAttackHit(game, actor, actorFlag, baseSide, nodeId) {
+    const base = game.bases[baseSide];
+    if (!base || base.hp === null || base.hp <= 0 || base.nodeId !== nodeId) return false;
+    const dmg = Math.max(0, actor.atk - (game.config.BASE_DEF || 0));
+    base.hp = Math.max(0, Math.round((base.hp - dmg) * 10) / 10);
+    if (dmg > 0 && game.combats[nodeId]) {
+      game.combats[nodeId].hpLostThisRound = true;
+    }
+    addSandboxLog(
+      game,
+      `🏰 ${actor.name} 攻击 ${baseSide === 'blue' ? '人类' : '哥布林'}大本营 ${base.nodeId}，造成 ${dmg} 伤害（剩余 ${base.hp}）！`,
+      'all',
+      nodeId,
+      'combat'
+    );
+    return true;
   }
 
   // =========================================================
@@ -1403,7 +1508,13 @@
     }
 
     const hostileFlags = getNodeHostileFlags(game, nodeId, flag.side);
-    if (hostileFlags.length === 0) return null;
+    const enemyBaseTarget = getEnemyBaseTargetAtNode(game, nodeId, flag.side);
+    if (hostileFlags.length === 0) {
+      if (enemyBaseTarget && !flag.movedThisRound && !flag.retreatingThisRound) {
+        return { skillId: 'basic_attack', targets: [enemyBaseTarget.targetId] };
+      }
+      return null;
+    }
 
     const taunterRes = getActiveTaunter(game, actor, flag);
     const tauntedEnemyFlags = taunterRes ? hostileFlags.filter((hf) => hf.id === taunterRes.flag.id) : [];
@@ -1421,11 +1532,11 @@
     if (actor.templateKey === 'knight') {
       const pursuit = getSkillDef(actor, 'pursuit');
       const wind = getSkillDef(actor, 'wind_chaser');
-      const effAtk = actor.windChaserThisRound && getFlagEffectiveSpd(game, bestTarget) < getFlagEffectiveSpd(game, flag) ? actor.atk + 2 : actor.atk;
+      const effAtk = actor.windChaserThisRound && getFlagEffectiveSpd(game, bestTarget, nodeId) < getFlagEffectiveSpd(game, flag, nodeId) ? actor.atk + 2 : actor.atk;
       if (canUnitUseSkillInCombat(game, actor, flag, pursuit) && calcScaled(effAtk, 3, game.config.rounding) >= bestTargetUnit.hp + bestTargetUnit.shield) {
         return { skillId: 'pursuit', targets: [bestTargetUnit.id] };
       }
-      if (canUnitUseSkillInCombat(game, actor, flag, wind) && actor.ap >= 2 && !actor.windChaserThisRound && getFlagEffectiveSpd(game, bestTarget) < getFlagEffectiveSpd(game, flag)) {
+      if (canUnitUseSkillInCombat(game, actor, flag, wind) && actor.ap >= 2 && !actor.windChaserThisRound && getFlagEffectiveSpd(game, bestTarget, nodeId) < getFlagEffectiveSpd(game, flag, nodeId)) {
         return { skillId: 'wind_chaser', targets: [actor.id] };
       }
       if (canUnitUseSkillInCombat(game, actor, flag, pursuit)) {
@@ -1560,6 +1671,7 @@
     if (actor.confused) {
       actor.confused = false;
       actor.ap = Math.max(0, actor.ap - 1);
+      actor.combatParticipatedThisRound = true;
       const visibleAllies = getFlagsAtNode(game, nodeId, actorFlag.side).filter((af) => !af.stealthed);
       const pool = visibleAllies.length > 0 ? visibleAllies : [actorFlag];
       const victimFlag = pool[Math.floor(nextRand(game) * pool.length)];
@@ -1592,11 +1704,14 @@
 
     if (!skipAp) actor.ap = Math.max(0, actor.ap - skill.apCost);
     actor.usedSkillsThisRound[getSkillUsageKey(skill)] = (actor.usedSkillsThisRound[getSkillUsageKey(skill)] || 0) + 1;
-    if (fizzle) return true;
+    if (fizzle) {
+      actor.combatParticipatedThisRound = true;
+      return true;
+    }
 
     let targets = [...(plan.targets || [])];
 
-    // 嘲讽改向（对不可见的隐形盾卫不生效）
+    // 嘲讽改向（对不可见的隐形盾卫不生效；攻击大本营的普攻同样受嘲讽改向）
     if (skill.targetType === 'enemy_single' || skill.targetType === 'enemy_multi_2') {
       const taunter = getActiveTaunter(game, actor, actorFlag);
       if (taunter && taunter.flag.nodeId === nodeId && !taunter.flag.stealthed) {
@@ -1610,27 +1725,35 @@
 
     if (skill.id === 'block') {
       actor.blockActive = true;
+      actor.combatParticipatedThisRound = true;
       return true;
     }
     if (skill.id === 'evade') {
       actor.tempDodge = 2;
+      actor.combatParticipatedThisRound = true;
       return true;
     }
     if (skill.id === 'charge') {
       actor.chargeNextRound = true;
+      actor.combatParticipatedThisRound = true;
       return true;
     }
     if (skill.id === 'wind_chaser') {
       actor.windChaserThisRound = true;
+      actor.combatParticipatedThisRound = true;
       return true;
     }
     if (skill.id === 'rally_all') {
-      game.nextPhaseRallyAllCount[actorFlag.side] = (game.nextPhaseRallyAllCount[actorFlag.side] || 0) + 1;
+      actor.combatParticipatedThisRound = true;
+      if (!game.nextPhaseRallyAllByNode) game.nextPhaseRallyAllByNode = {};
+      const key = `${nodeId}:${actorFlag.side}`;
+      game.nextPhaseRallyAllByNode[key] = (game.nextPhaseRallyAllByNode[key] || 0) + 1;
       return true;
     }
     if (skill.id === 'rally_single') {
+      actor.combatParticipatedThisRound = true;
       const res = getUnitAndFlag(game, targets[0]);
-      if (res && res.unit.alive) {
+      if (res && res.unit.alive && res.flag.nodeId === nodeId && res.flag.side === actorFlag.side) {
         res.flag.members.forEach((m) => {
           if (!m.alive) return;
           m.ap += 1;
@@ -1640,27 +1763,37 @@
       return true;
     }
     if (skill.id === 'guard') {
+      actor.combatParticipatedThisRound = true;
       const res = getUnitAndFlag(game, targets[0]);
-      if (res && res.unit.alive) {
+      if (res && res.unit.alive && res.flag.nodeId === nodeId && res.flag.side === actorFlag.side) {
         res.unit.shield += actor.atk * 2;
       }
       return true;
     }
     if (skill.id === 'command') {
+      actor.combatParticipatedThisRound = true;
       const targetFlag = getFlagById(game, targets[0]);
+      if (!targetFlag || targetFlag.nodeId !== nodeId || targetFlag.side !== actorFlag.side) return true;
       const eligible = getCommandEligibleMembers(game, targetFlag);
       eligible.forEach((m) => {
         if (!m.alive || m.ap < 1) return;
-        const subPlan = chooseCombatActionForMember(game, m, targetFlag, nodeId);
-        if (subPlan) executeCombatMemberAction(game, m, targetFlag, subPlan, nodeId, true);
+        const normalPlan = game.orders[targetFlag.side]?.actionOverrides?.[m.id] || null;
+        let subPlan = game.orders[targetFlag.side]?.commandOverrides?.[m.id] || chooseCombatActionForMember(game, m, targetFlag, nodeId);
+        if (!subPlan) return;
+        const conflict = validateCommandResourceConflict(m, normalPlan, subPlan);
+        if (!conflict.ok) {
+          subPlan = { skillId: 'basic_attack', targets: subPlan.targets || [] };
+        }
+        executeCombatMemberAction(game, m, targetFlag, subPlan, nodeId, true);
       });
       return true;
     }
     if (skill.id === 'roast_pork_light' || skill.id === 'roast_pork_heavy') {
+      actor.combatParticipatedThisRound = true;
       const res = getUnitAndFlag(game, targets[0]);
       const cost = calcScaled(actor.maxHp, skill.selfCostRatio, game.config.rounding);
       const heal = calcScaled(actor.maxHp, skill.healRatio, game.config.rounding);
-      if (res && res.unit.alive && actor.hp >= cost) {
+      if (res && res.unit.alive && res.flag.nodeId === nodeId && res.flag.side === actorFlag.side && actor.hp >= cost) {
         actor.hp = Math.max(0, Math.round((actor.hp - cost) * 10) / 10);
         const actual = Math.min(heal, Math.max(0, res.unit.maxHp - res.unit.hp));
         res.unit.hp = Math.round((res.unit.hp + actual) * 10) / 10;
@@ -1669,12 +1802,14 @@
       return true;
     }
     if (skill.id === 'mini_lightning') {
+      actor.combatParticipatedThisRound = true;
       const res = getUnitAndFlag(game, targets[0]);
-      if (res && res.unit.alive && !res.flag.stealthed) {
+      if (res && res.unit.alive && res.flag.nodeId === nodeId && !res.flag.stealthed) {
         game.pendingLightnings.push({
           casterId: actor.id,
           casterSide: actorFlag.side,
           targetId: res.unit.id,
+          castNodeId: nodeId,
           snapshotAtk: actor.atk,
           triggerRound: game.round + 1
         });
@@ -1682,12 +1817,13 @@
       return true;
     }
     if (skill.id === 'pursuit') {
+      actor.combatParticipatedThisRound = true;
       const stages = [3.0, 2.0, 1.0];
       let curTargetRes = getUnitAndFlag(game, targets[0]);
       for (let i = 0; i < stages.length; i++) {
-        if (!actor.alive || !curTargetRes || !curTargetRes.unit.alive || curTargetRes.flag.stealthed) break;
-        const tSpd = getFlagEffectiveSpd(game, curTargetRes.flag);
-        const aSpd = getFlagEffectiveSpd(game, actorFlag);
+        if (!actor.alive || !curTargetRes || !curTargetRes.unit.alive || curTargetRes.flag.nodeId !== nodeId || curTargetRes.flag.stealthed) break;
+        const tSpd = getFlagEffectiveSpd(game, curTargetRes.flag, nodeId);
+        const aSpd = getFlagEffectiveSpd(game, actorFlag, nodeId);
         const ovAtk = actor.windChaserThisRound && tSpd < aSpd ? actor.atk + 2 : actor.atk;
         const wasAlive = curTargetRes.unit.alive;
         applyCombatHit(game, actor, actorFlag, curTargetRes.unit, curTargetRes.flag, {
@@ -1699,7 +1835,7 @@
         });
         const killed = wasAlive && !curTargetRes.unit.alive;
         if (!killed || i === stages.length - 1) break;
-        refreshStealthStates(game);
+        refreshStealthForNode(game, nodeId);
         const nextPool = getNodeHostileFlags(game, nodeId, actorFlag.side);
         if (nextPool.length === 0) break;
         const pick = nextPool[Math.floor(nextRand(game) * nextPool.length)];
@@ -1708,25 +1844,44 @@
       return true;
     }
 
-    // 常规攻击技能：自动过滤掉同轮先手进入隐形的目标并改向或落空
-    const visibleHostiles = getNodeHostileFlags(game, nodeId, actorFlag.side);
+    // §4.4 & §4.3：指定目标已失效（离场/阵亡/隐形）时本行动直接落空，不自动跨目标随机改打；大本营仅接受普攻
+    const baseSide = targets.length > 0 ? resolveBaseTargetSide(game, targets[0]) : null;
+    if (baseSide && baseSide !== actorFlag.side) {
+      if (skill.id === 'basic_attack') {
+        applyBaseAttackHit(game, actor, actorFlag, baseSide, nodeId);
+      } else {
+        addSandboxLog(game, `⚠️ ${actor.name} 对大本营施放技能「${skill.name}」无效落空（大本营仅受普攻）。`, 'all', nodeId, 'combat');
+      }
+      return true;
+    }
+
+    const combat = game.combats[nodeId];
     const resolvedTargetResList = [];
     targets.forEach((tid) => {
       const res = getUnitAndFlag(game, tid);
-      if (res && res.unit.alive && res.flag.nodeId === nodeId && !res.flag.stealthed) {
+      if (
+        res &&
+        res.unit.alive &&
+        res.flag.nodeId === nodeId &&
+        res.flag.side !== actorFlag.side &&
+        !res.flag.stealthed &&
+        !(res.flag.side === 'neutral' && combat && combat.neutralState === 'watching')
+      ) {
         resolvedTargetResList.push(res);
-      } else if (skill.targetType === 'enemy_single' && visibleHostiles.length > 0) {
-        const pick = visibleHostiles[Math.floor(nextRand(game) * visibleHostiles.length)];
-        resolvedTargetResList.push({ flag: pick, unit: getPrimaryUnit(pick) });
       }
     });
+
+    if (resolvedTargetResList.length === 0) {
+      addSandboxLog(game, `💨 ${actor.name} 的「${skill.name}」目标已失效或不可见，本回合落空。`, 'all', nodeId, 'combat');
+      return true;
+    }
 
     resolvedTargetResList.forEach((res) => {
       if (!res.unit.alive) return;
       let mult = skill.multiplier;
       if (skill.id === 'bloodthirst' && res.unit.hp < res.unit.maxHp) mult = skill.injuredMultiplier;
       let ovAtk = null;
-      if (actor.templateKey === 'knight' && actor.windChaserThisRound && getFlagEffectiveSpd(game, res.flag) < getFlagEffectiveSpd(game, actorFlag)) {
+      if (actor.templateKey === 'knight' && actor.windChaserThisRound && getFlagEffectiveSpd(game, res.flag, nodeId) < getFlagEffectiveSpd(game, actorFlag, nodeId)) {
         ovAtk = actor.atk + 2;
       }
       applyCombatHit(game, actor, actorFlag, res.unit, res.flag, {
@@ -1747,18 +1902,25 @@
     if (!sp || !tf || !isFlagAlive(tf) || tf.side !== spellPlan.side) return;
     if (game.spells[spellPlan.side].used[spellPlan.spellKey]) return;
 
+    if (sp.key === 'invisibility_spell') {
+      const soloInCombat = isNodeInCombat(game, tf.nodeId) && getFlagsAtNode(game, tf.nodeId, spellPlan.side).length <= 1;
+      if (soloInCombat || getPlayerFlags(game, spellPlan.side).length <= 1) {
+        game.spells[spellPlan.side].used[spellPlan.spellKey] = true;
+        tf.stealthed = false;
+        addSandboxLog(game, `🌫️ ${getPrimaryUnit(tf).name} 独自在场，「隐形法术」无法进入隐形。`, spellPlan.side, tf.nodeId, 'magic');
+        refreshStealthForNode(game, tf.nodeId);
+        return;
+      }
+    }
+
     game.spells[spellPlan.side].used[spellPlan.spellKey] = true;
     if (sp.key === 'holy_talisman') {
       tf.holyProtectedThisRound = true;
       addSandboxLog(game, `🧿 ${getPrimaryUnit(tf).name} 获得「神圣护符」保护至本回合末。`, spellPlan.side, tf.nodeId, 'magic');
     } else if (sp.key === 'invisibility_spell') {
-      if (getPlayerFlags(game, spellPlan.side).length <= 1) {
-        tf.stealthed = false;
-      } else {
-        tf.stealthed = true;
-        addSandboxLog(game, `🌫️ ${getPrimaryUnit(tf).name} 施放「隐形法术」，无法被攻击选中。`, spellPlan.side, tf.nodeId, 'magic');
-      }
-      refreshStealthStates(game);
+      tf.stealthed = true;
+      addSandboxLog(game, `🌫️ ${getPrimaryUnit(tf).name} 施放「隐形法术」，无法被攻击选中。`, spellPlan.side, tf.nodeId, 'magic');
+      refreshStealthForNode(game, tf.nodeId);
     }
   }
 
@@ -1785,17 +1947,24 @@
   function resolveRound(game) {
     if (game.stage === 'finished') return game;
     game.stage = 'resolving';
+    game.nextPhaseRallyAllByNode = {};
+    game.stalemateHints = [];
 
-    // 记录同回合普通矿场抵达者
-    const mineArrivals = {};
+    // 记录同回合普通矿场常规/撤退终点抵达者
+    const mineMoveArrivals = {};
+    const mineRetreatArrivals = {};
     game.ordinaryMines.forEach((m) => {
-      if (m.active) mineArrivals[m.id] = new Set();
+      if (m.active) {
+        mineMoveArrivals[m.id] = new Set();
+        mineRetreatArrivals[m.id] = new Set();
+      }
     });
 
     // 构建所有移动指令并按移速降序 + 固定 FIRST_PLAYER 执行
     const moveTasks = [];
     ['blue', 'red'].forEach((side) => {
       getPlayerFlags(game, side).forEach((f) => {
+        f.participatedCombatId = null;
         const ord = game.orders[side].flags[f.id];
         if (ord && ord.type === 'move' && ord.path && ord.path.length > 0) {
           moveTasks.push({ flag: f, path: ord.path });
@@ -1820,7 +1989,23 @@
 
     sortedMoves.forEach(({ flag, path }) => {
       if (!isFlagAlive(flag)) return;
-      const maxSteps = MapMod.getMoveRange(getFlagEffectiveSpd(game, flag));
+
+      // §4.2 双向对向换格交错拦截：先手敌军已在本格落脚迎敌时，后手方尚未起步的原定移动直接取消并视为原地留守应战
+      const interceptedBeforeStart = game.flags.some(
+        (of) => of.nodeId === flag.nodeId && isFlagAlive(of) && of.side !== flag.side
+      );
+      if (interceptedBeforeStart) {
+        addSandboxLog(
+          game,
+          `⚔️ ${getPrimaryUnit(flag).name} 原定离开 ${flag.nodeId}，因敌军先手迎面进格而原地拦截应战。`,
+          'all',
+          flag.nodeId,
+          'move'
+        );
+        return;
+      }
+
+      const maxSteps = getFlagMoveRange(flag);
       const enemySide = flag.side === 'blue' ? 'red' : 'blue';
       const enemyBaseNode = game.bases[enemySide].nodeId;
       let curNode = flag.nodeId;
@@ -1828,20 +2013,10 @@
       for (let step = 0; step < Math.min(maxSteps, path.length); step++) {
         const nxt = path[step];
         if (!MapMod.ADJ[curNode].includes(nxt)) break;
-        const nodeMeta = MapMod.NODES[nxt];
-        if (!nodeMeta.isBase && getFlagsAtNode(game, nxt, flag.side).length >= game.config.nodeCapacity) {
-          break;
-        }
         curNode = nxt;
         flag.nodeId = curNode;
         flag.movedThisRound = true;
         computeAllVisions(game);
-
-        // 检查普通矿场抵达
-        const mineHere = game.ordinaryMines.find((m) => m.active && m.nodeId === curNode);
-        if (mineHere) {
-          mineArrivals[mineHere.id].add(flag.side);
-        }
 
         // 进入敌方玩家、存活中立守军或敌方大本营所在格：立刻停步并丧失剩余步数与当回合行动权
         const hasHostile = game.flags.some((of) => of.nodeId === curNode && isFlagAlive(of) && of.side !== flag.side);
@@ -1856,14 +2031,23 @@
           break;
         }
       }
+
+      // §5.1 仅在移动终点判定是否抵达普通矿场（路过不触发）
+      if (flag.movedThisRound) {
+        const endMine = game.ordinaryMines.find((m) => m.active && m.nodeId === flag.nodeId);
+        if (endMine) {
+          mineMoveArrivals[endMine.id].add(flag.side);
+        }
+      }
     });
 
     computeAllVisions(game);
 
-    // Stage 5B：普通矿场同回合抵达结账
+    // Stage 5B：普通矿场同回合终点抵达待确认首笔收入（撤退终点确定后复核）
+    const provisionalMineClaims = [];
     game.ordinaryMines.forEach((m) => {
       if (!m.active) return;
-      const arrivals = mineArrivals[m.id];
+      const arrivals = mineMoveArrivals[m.id];
       const blueCount = getFlagsAtNode(game, m.nodeId, 'blue').length;
       const redCount = getFlagsAtNode(game, m.nodeId, 'red').length;
 
@@ -1879,36 +2063,39 @@
         const side = Array.from(arrivals)[0];
         const enemySide = side === 'blue' ? 'red' : 'blue';
         const enemyPresent = getFlagsAtNode(game, m.nodeId, enemySide).length > 0;
-        if (!enemyPresent && m.owner === null && m.remainingPayouts > 0) {
+        if (!enemyPresent && m.owner === null && !m.contested && m.remainingPayouts > 0) {
           m.owner = side;
           m.contested = false;
           game.elixir[side] += 2;
           m.remainingPayouts -= 1;
           m.totalPaid += 2;
+          provisionalMineClaims.push({ mineId: m.id, side, amount: 2 });
           addSandboxLog(
             game,
-            `⛏️ ${side === 'blue' ? '蓝方' : '红方'}独自抵达矿场(${m.nodeId}) 并立即获得 +2 圣水（剩余 ${m.remainingPayouts} 次）！`,
+            `⛏️ ${side === 'blue' ? '蓝方' : '红方'}独自抵达新矿场(${m.nodeId}) 记入待确认 +2 圣水（剩余 ${m.remainingPayouts} 次）。`,
             'all',
             m.nodeId,
             'quest'
           );
+        } else if (!enemyPresent && m.owner !== side) {
+          m.owner = side;
+          m.contested = false;
         }
       }
     });
 
-    // 非交战节点的法术直接按法术移速执行
+    // 确定交战节点与战斗边界编号（PvP 转为 PvE 视为新场次）
     const combatNodes = new Set();
     MapMod.NODE_IDS.forEach((nid) => {
       const b = getFlagsAtNode(game, nid, 'blue').length > 0;
       const r = getFlagsAtNode(game, nid, 'red').length > 0;
       const n = getFlagsAtNode(game, nid, 'neutral').length > 0;
       const factionCount = (b ? 1 : 0) + (r ? 1 : 0) + (n ? 1 : 0);
-      const blueOnRedBase = b && nid === game.bases.red.nodeId && game.bases.red.hp !== null;
-      const redOnBlueBase = r && nid === game.bases.blue.nodeId && game.bases.blue.hp !== null;
+      const blueOnRedBase = b && nid === game.bases.red.nodeId && game.bases.red.hp !== null && game.bases.red.hp > 0;
+      const redOnBlueBase = r && nid === game.bases.blue.nodeId && game.bases.blue.hp !== null && game.bases.blue.hp > 0;
       if (factionCount >= 2 || blueOnRedBase || redOnBlueBase) {
         combatNodes.add(nid);
       } else if (game.combats[nid]) {
-        // 已无敌对双方，清理旧战斗状态
         delete game.combats[nid];
       }
     });
@@ -1923,20 +2110,48 @@
       });
     });
 
-    // Stage 5C：逐节点结算同格战斗（含 TOWER_SHIELD_PHASE 与三方守军观望）
+    // Stage 5C：逐节点结算同格战斗（含 TOWER_SHIELD_PHASE、萨满首次战斗标记与三方守军观望）
     combatNodes.forEach((nid) => {
+      const hasBlueInit = getFlagsAtNode(game, nid, 'blue').length > 0;
+      const hasRedInit = getFlagsAtNode(game, nid, 'red').length > 0;
+      const hasNeutralInit = getFlagsAtNode(game, nid, 'neutral').length > 0;
+      const modeNow = (hasBlueInit && hasRedInit)
+        ? (hasNeutralInit ? 'pvp_with_neutral' : 'pvp')
+        : (hasNeutralInit && (hasBlueInit || hasRedInit))
+          ? 'pve'
+          : 'siege';
+
       let combat = game.combats[nid];
-      if (!combat) {
+      if (!combat || ((combat.lastMode === 'pvp' || combat.lastMode === 'pvp_with_neutral') && modeNow === 'pve')) {
         game.seq += 1;
         combat = {
           combatId: `combat_${nid}_${game.seq}`,
           nodeId: nid,
           towerShieldTriggered: false,
-          neutralState: 'garrisoned'
+          neutralState: 'garrisoned',
+          lastMode: modeNow,
+          hpLostThisRound: false,
+          zeroLossStreak: 0,
+          lastFactionSig: ''
         };
         game.combats[nid] = combat;
+      } else {
+        combat.lastMode = modeNow;
+        combat.hpLostThisRound = false;
       }
 
+      // 记录本格参战小旗所属的战斗场次编号（用于吞食与标记范围校验）
+      game.flags.forEach((f) => {
+        if (f.nodeId === nid && isFlagAlive(f)) {
+          f.participatedCombatId = combat.combatId;
+        }
+      });
+
+      refreshStealthForNode(game, nid);
+      refreshLoneHeroForNode(game, nid);
+      refreshFlagbearerInspire(game, nid);
+
+      // 哨塔开战护盾：仅针对开战时在场且塔归属于玩家方的在场参战小旗发放 1 次 +5 护盾
       const towerHere = game.watchtowers.find((t) => t.active && t.nodeId === nid);
       if (towerHere && towerHere.owner && !combat.towerShieldTriggered) {
         const ownerFlags = getFlagsAtNode(game, nid, towerHere.owner);
@@ -1954,17 +2169,44 @@
         });
         addSandboxLog(
           game,
-          `🛡️ [${TOWER_SHIELD_PHASE}] 哨塔(${nid}) 庇护 ${towerHere.owner === 'blue' ? '蓝方' : '红方'}参战单位获得 +5 护盾（每场限一次）。`,
+          `🛡️ [${TOWER_SHIELD_PHASE}] 哨塔(${nid}) 庇护 ${towerHere.owner === 'blue' ? '蓝方' : '红方'}在场参战单位获得 +5 护盾（每场限一次）。`,
           'all',
           nid,
           'combat'
         );
       }
 
+      // §7.3 哥布林萨满生涯首次进入战斗时，向本格当时可见的非守军敌方单位施加标记
+      ['blue', 'red'].forEach((sSide) => {
+        getFlagsAtNode(game, nid, sSide).forEach((sf) => {
+          sf.members.forEach((shaman) => {
+            if (!shaman.alive || shaman.templateKey !== 'goblin_shaman' || shaman.hasUsedMark) return;
+            const enemyPlayerFlags = getNodeHostileFlags(game, nid, sSide).filter((hf) => hf.side !== 'neutral');
+            if (enemyPlayerFlags.length === 0) return;
+            shaman.hasUsedMark = true;
+            enemyPlayerFlags.forEach((hf) => {
+              hf.members.forEach((em) => {
+                if (em.alive) {
+                  em.goblinMarkList.push({
+                    shamanId: shaman.id,
+                    shamanSide: sSide,
+                    combatId: combat.combatId
+                  });
+                }
+              });
+            });
+          });
+        });
+      });
+
       let safetyRounds = 0;
       let spellsExecutedAtNode = false;
       while (safetyRounds < 12) {
         safetyRounds += 1;
+        refreshStealthForNode(game, nid);
+        refreshLoneHeroForNode(game, nid);
+        refreshFlagbearerInspire(game, nid);
+
         const hasBlue = getFlagsAtNode(game, nid, 'blue').length > 0;
         const hasRed = getFlagsAtNode(game, nid, 'red').length > 0;
         const hasNeutral = getFlagsAtNode(game, nid, 'neutral').length > 0;
@@ -1975,40 +2217,15 @@
           combat.neutralState = 'fighting';
         }
 
-        // 检查是否已达到基地攻城条件（敌人全清且我方有留守未移动单位站在敌方基地）
         const enemyBaseSide = nid === game.bases.red.nodeId ? 'red' : nid === game.bases.blue.nodeId ? 'blue' : null;
-        if (enemyBaseSide && game.bases[enemyBaseSide].hp !== null) {
-          const attackerSide = enemyBaseSide === 'red' ? 'blue' : 'red';
-          const defendersLeft = getFlagsAtNode(game, nid, enemyBaseSide).length + getFlagsAtNode(game, nid, 'neutral').length;
-          if (defendersLeft === 0) {
-            const siegers = getFlagsAtNode(game, nid, attackerSide).filter(
-              (f) => !f.movedThisRound && !f.retreatingThisRound
-            );
-            let siegeActionDone = false;
-            siegers.forEach((sf) => {
-              sf.foughtThisRound = true;
-              sf.members.forEach((m) => {
-                while (m.alive && m.ap > 0 && game.bases[enemyBaseSide].hp > 0) {
-                  m.ap -= 1;
-                  const baseDmg = Math.max(0, m.atk - (game.config.BASE_DEF || 0));
-                  game.bases[enemyBaseSide].hp = Math.max(0, game.bases[enemyBaseSide].hp - baseDmg);
-                  siegeActionDone = true;
-                  addSandboxLog(
-                    game,
-                    `🏰 ${m.name} 攻击 ${enemyBaseSide === 'blue' ? '人类' : '哥布林'}大本营，造成 ${baseDmg} 伤害（剩余 ${game.bases[enemyBaseSide].hp}）！`,
-                    'all',
-                    nid,
-                    'combat'
-                  );
-                }
-              });
-            });
-            if (siegeActionDone || defendersLeft === 0) break;
-          }
-        }
-
+        const canSiegeBase = Boolean(
+          enemyBaseSide &&
+          game.bases[enemyBaseSide].hp !== null &&
+          game.bases[enemyBaseSide].hp > 0 &&
+          ((enemyBaseSide === 'red' && hasBlue) || (enemyBaseSide === 'blue' && hasRed))
+        );
         const activeSideCount = (hasBlue ? 1 : 0) + (hasRed ? 1 : 0) + (hasNeutral && combat.neutralState === 'fighting' ? 1 : 0);
-        if (activeSideCount < 2) break;
+        if (activeSideCount < 2 && !canSiegeBase) break;
 
         // 收集本格本轮可出手的行动队列（包含在本格施放的场外法术）
         const queueItems = [];
@@ -2049,7 +2266,7 @@
               actor: m,
               flag: f,
               side: f.side,
-              spd: getFlagEffectiveSpd(game, f),
+              spd: getFlagEffectiveSpd(game, f, nid),
               orderIndex: f.orderIndex,
               isTauntPriority: !m.isRider && plan.skillId === 'taunt' && !m.confused,
               plan
@@ -2059,7 +2276,7 @@
 
         if (queueItems.length === 0) break;
 
-        // 排序：嘲讽先制优先于普通单位；法术按真实移速与嘲讽/单位比拼；同速固定 FIRST_PLAYER 先手！
+        // 排序：嘲讽先制优先于普通单位；法术按真实移速与嘲讽/单位比拼；同速固定 FIRST_PLAYER 先手
         const firstSide = game.config.FIRST_PLAYER || 'blue';
         queueItems.sort((a, b) => {
           if (a.isTauntPriority && b.kind === 'unit' && !b.isTauntPriority) return -1;
@@ -2090,12 +2307,13 @@
           }
         });
 
-        // 全体助阵：若本格有未耗尽或助阵刚补的攻速
+        // 全体助阵：仅对当前战斗同格己方存活单位补发攻速
         ['blue', 'red'].forEach((s) => {
-          const cnt = game.nextPhaseRallyAllCount[s] || 0;
+          const key = `${nid}:${s}`;
+          const cnt = game.nextPhaseRallyAllByNode[key] || 0;
           if (cnt > 0) {
-            game.nextPhaseRallyAllCount[s] = 0;
-            getPlayerFlags(game, s).forEach((af) => {
+            game.nextPhaseRallyAllByNode[key] = 0;
+            getFlagsAtNode(game, nid, s).forEach((af) => {
               af.members.forEach((m) => {
                 if (m.alive) m.ap += cnt;
               });
@@ -2105,7 +2323,12 @@
 
         if (!anyActed) break;
       }
+
+      refreshStealthForNode(game, nid);
+      refreshLoneHeroForNode(game, nid);
+      refreshFlagbearerInspire(game, nid);
     });
+    game.nextPhaseRallyAllByNode = {};
 
     // Stage 6：脱战移动（存活且标记 retreatingThisRound 的小旗移动；若再入敌格则停步但不开战）
     const retreatingFlags = game.flags.filter((f) => isFlagAlive(f) && f.retreatingThisRound);
@@ -2119,26 +2342,29 @@
 
     sortedRetreats.forEach((flag) => {
       const originNode = flag.nodeId;
-      const maxSteps = MapMod.getMoveRange(getFlagEffectiveSpd(game, flag));
+      const maxSteps = getFlagMoveRange(flag);
       const enemySide = flag.side === 'blue' ? 'red' : 'blue';
       const enemyBaseNode = game.bases[enemySide].nodeId;
       let curNode = flag.nodeId;
+      let didRetreatStep = false;
 
       for (let step = 0; step < Math.min(maxSteps, flag.retreatPath.length); step++) {
         const nxt = flag.retreatPath[step];
         if (!MapMod.ADJ[curNode].includes(nxt)) break;
-        const nodeMeta = MapMod.NODES[nxt];
-        if (!nodeMeta.isBase && getFlagsAtNode(game, nxt, flag.side).length >= game.config.nodeCapacity) {
-          break;
-        }
         curNode = nxt;
         flag.nodeId = curNode;
+        didRetreatStep = true;
         computeAllVisions(game);
         const hasHostile = game.flags.some((of) => of.nodeId === curNode && isFlagAlive(of) && of.side !== flag.side);
         if (hasHostile || curNode === enemyBaseNode) {
           addSandboxLog(game, `🏃 ${getPrimaryUnit(flag).name} 脱战后行至 ${curNode} 遇敌停步，下一回合开战。`, 'all', curNode, 'move');
           break;
         }
+      }
+
+      if (didRetreatStep) {
+        const endMine = game.ordinaryMines.find((m) => m.active && m.nodeId === flag.nodeId);
+        if (endMine) mineRetreatArrivals[endMine.id].add(flag.side);
       }
 
       // 原战斗节点如果已无玩家交战双方，守军回到驻守状态
@@ -2154,19 +2380,96 @@
       }
     });
 
-    // 同步清理所有脱离交战的 combat 节点
-    Object.keys(game.combats).forEach((nid) => {
-      const b = getFlagsAtNode(game, nid, 'blue').length > 0;
-      const r = getFlagsAtNode(game, nid, 'red').length > 0;
-      const n = getFlagsAtNode(game, nid, 'neutral').length > 0;
-      const blueOnRedBase = b && nid === game.bases.red.nodeId && game.bases.red.hp !== null;
-      const redOnBlueBase = r && nid === game.bases.blue.nodeId && game.bases.blue.hp !== null;
-      if (((b ? 1 : 0) + (r ? 1 : 0) + (n ? 1 : 0)) < 2 && !blueOnRedBase && !redOnBlueBase) {
-        delete game.combats[nid];
+    // §5.2 移动与撤退终点全部落定后校验：撤退导致敌方同回合落脚同一新矿则撤销待确认 +2
+    provisionalMineClaims.forEach((claim) => {
+      const m = game.ordinaryMines.find((item) => item.id === claim.mineId);
+      if (!m) return;
+      const enemySide = claim.side === 'blue' ? 'red' : 'blue';
+      const enemyAtEnd = getFlagsAtNode(game, m.nodeId, enemySide).length > 0 || mineRetreatArrivals[m.id]?.has(enemySide);
+      if (enemyAtEnd) {
+        game.elixir[claim.side] = Math.max(0, game.elixir[claim.side] - claim.amount);
+        m.remainingPayouts += 1;
+        m.totalPaid = Math.max(0, m.totalPaid - claim.amount);
+        m.owner = null;
+        m.contested = true;
+        addSandboxLog(
+          game,
+          `⚔️ 敌方脱战终点亦停于矿场(${m.nodeId})，撤销 ${claim.side === 'blue' ? '蓝方' : '红方'}本回合待确认 +2 圣水并恢复争夺状态。`,
+          'all',
+          m.nodeId,
+          'quest'
+        );
       }
     });
 
-    // Stage 7：回合结束（矿场额度与消失/补刷、隐秘矿奖励、哨塔易主、跨格训练与吞食、最终胜负）
+    // 处理脱战独自落点新矿的首笔占领
+    game.ordinaryMines.forEach((m) => {
+      if (!m.active || m.owner !== null || m.contested || m.remainingPayouts <= 0) return;
+      const retArr = mineRetreatArrivals[m.id];
+      const moveArr = mineMoveArrivals[m.id];
+      if (retArr && retArr.size === 1 && (!moveArr || moveArr.size === 0)) {
+        const side = Array.from(retArr)[0];
+        const enemySide = side === 'blue' ? 'red' : 'blue';
+        if (getFlagsAtNode(game, m.nodeId, enemySide).length === 0) {
+          m.owner = side;
+          game.elixir[side] += 2;
+          m.remainingPayouts -= 1;
+          m.totalPaid += 2;
+          addSandboxLog(
+            game,
+            `⛏️ ${side === 'blue' ? '蓝方' : '红方'}脱战终点停于新矿场(${m.nodeId})，控制并获得 +2 圣水！`,
+            'all',
+            m.nodeId,
+            'quest'
+          );
+        }
+      }
+    });
+
+    // 同步清理所有脱离交战的 combat 节点，以及滞留提示检查
+    Object.keys(game.combats).forEach((nid) => {
+      const c = game.combats[nid];
+      const b = getFlagsAtNode(game, nid, 'blue').length > 0;
+      const r = getFlagsAtNode(game, nid, 'red').length > 0;
+      const n = getFlagsAtNode(game, nid, 'neutral').length > 0;
+      const blueOnRedBase = b && nid === game.bases.red.nodeId && game.bases.red.hp !== null && game.bases.red.hp > 0;
+      const redOnBlueBase = r && nid === game.bases.blue.nodeId && game.bases.blue.hp !== null && game.bases.blue.hp > 0;
+      if (((b ? 1 : 0) + (r ? 1 : 0) + (n ? 1 : 0)) < 2 && !blueOnRedBase && !redOnBlueBase) {
+        delete game.combats[nid];
+      } else {
+        const sig = `${b ? 1 : 0}${r ? 1 : 0}${n ? 1 : 0}`;
+        if (!c.hpLostThisRound && c.lastFactionSig === sig) {
+          c.zeroLossStreak = (c.zeroLossStreak || 0) + 1;
+        } else {
+          c.zeroLossStreak = c.hpLostThisRound ? 0 : 1;
+          c.lastFactionSig = sig;
+        }
+        if (c.zeroLossStreak >= 2) {
+          game.stalemateHints.push({ nodeId: nid, combatId: c.combatId, streak: c.zeroLossStreak });
+          addSandboxLog(
+            game,
+            `⏳ 节点 ${nid} 已连续 ${c.zeroLossStreak} 回合交战零减血且交战方未变，提示可考虑主动脱战或换路。`,
+            'all',
+            nid,
+            'combat'
+          );
+        }
+      }
+    });
+
+    // 清除已结束战斗或已脱离原战斗节点的萨满旧标记，防止误跨战斗触发
+    game.flags.forEach((f) => {
+      const combatIdAtFlagNode = game.combats[f.nodeId]?.combatId || null;
+      f.members.forEach((m) => {
+        if (m.goblinMarkList && m.goblinMarkList.length > 0) {
+          m.goblinMarkList = m.goblinMarkList.filter(
+            (mk) => combatIdAtFlagNode && mk.combatId === combatIdAtFlagNode
+          );
+        }
+      });
+    });
+
+    // Stage 7：回合结束（矿场额度与 X+2 补刷、隐秘矿双灭 0 奖、哨塔易主、同格战斗限定训练与吞食、最终胜负）
     game.ordinaryMines.forEach((m) => {
       if (!m.active) return;
       const hasBlue = getFlagsAtNode(game, m.nodeId, 'blue').length > 0;
@@ -2179,18 +2482,20 @@
         m.contested = false;
       } else if (hasBlue && hasRed) {
         m.contested = true;
+      } else {
+        m.contested = false;
       }
 
       if (m.remainingPayouts <= 0) {
         m.active = false;
         if (!game.mineRespawnQueue.some((q) => q.sourceMineId === m.id)) {
           game.mineRespawnQueue.push({
-            respawnAtRound: game.round + 4,
+            respawnAtRound: game.round + 2,
             sourceMineId: m.id
           });
           addSandboxLog(
             game,
-            `⛏️ 矿场(${m.nodeId}) 额度耗尽并于第 ${game.round} 回合末消失，将于第 ${game.round + 4} 回合初异地补刷。`,
+            `⛏️ 矿场(${m.nodeId}) 额度耗尽并于第 ${game.round} 回合末消失，将于第 ${game.round + 2} 回合初异地补刷。`,
             'all',
             m.nodeId,
             'quest'
@@ -2199,7 +2504,7 @@
       }
     });
 
-    // 隐秘废弃矿场：全灭两名食人魔立即只发一次 +8 费并永久移除
+    // 隐秘废弃矿场：仅当清剿方单方存活在场时发 +8 费；若清剿方与守军同时全灭则 0 奖励移除
     game.hiddenMines.forEach((hm) => {
       if (!hm.active) return;
       const aliveGuardians = hm.guardianFlagIds.filter((gid) => isFlagAlive(getFlagById(game, gid)));
@@ -2207,19 +2512,19 @@
         hm.active = false;
         const blueHere = getFlagsAtNode(game, hm.nodeId, 'blue').length > 0;
         const redHere = getFlagsAtNode(game, hm.nodeId, 'red').length > 0;
-        const winnerSide = blueHere && !redHere ? 'blue' : redHere && !blueHere ? 'red' : game.config.FIRST_PLAYER;
-        game.elixir[winnerSide] += 8;
-        addSandboxLog(
-          game,
-          `🗝️ ${winnerSide === 'blue' ? '蓝方' : '红方'}清剿了隐秘废弃矿场(${hm.nodeId})的全部守军，获得 +8 圣水（矿场消失，不再补刷）！`,
-          'all',
-          hm.nodeId,
-          'quest'
-        );
+        if (blueHere && !redHere) {
+          game.elixir.blue += 8;
+          addSandboxLog(game, `🗝️ 蓝方清剿了隐秘废弃矿场(${hm.nodeId})的全部守军，获得 +8 圣水（矿场消失，不再补刷）！`, 'all', hm.nodeId, 'quest');
+        } else if (redHere && !blueHere) {
+          game.elixir.red += 8;
+          addSandboxLog(game, `🗝️ 红方清剿了隐秘废弃矿场(${hm.nodeId})的全部守军，获得 +8 圣水（矿场消失，不再补刷）！`, 'all', hm.nodeId, 'quest');
+        } else {
+          addSandboxLog(game, `🗝️ 隐秘废弃矿场(${hm.nodeId})守军与清剿方同时全灭，矿场消失且无人获得奖励。`, 'all', hm.nodeId, 'quest');
+        }
       }
     });
 
-    // 哨塔占领与易主
+    // 哨塔占领与易主（守军永不重生，易主不发护盾）
     game.watchtowers.forEach((t) => {
       if (!t.active) return;
       const aliveGuards = t.guardianFlagIds.filter((gid) => isFlagAlive(getFlagById(game, gid)));
@@ -2236,12 +2541,11 @@
       }
     });
 
-    // 剑士被动「训练」（参与战斗的剑士基础攻击 +1）
+    // §7.2 剑士被动「训练」：仅本轮实际出手参与非大本营单位战斗的存活剑士 +1 攻击
     ['blue', 'red'].forEach((side) => {
       getPlayerFlags(game, side).forEach((f) => {
-        if (!f.foughtThisRound) return;
         f.members.forEach((m) => {
-          if (m.alive && m.templateKey === 'swordsman') {
+          if (m.alive && m.templateKey === 'swordsman' && m.combatParticipatedThisRound) {
             m.atk += 1;
             m.trainingStacks += 1;
           }
@@ -2249,24 +2553,39 @@
       });
     });
 
-    // 食人魔被动「吞食」（本回合末至多吞食 1 名阵亡角色，+50% 上限封顶 +10）
+    // §7.2 食人魔被动「吞食」：按移速与固定先手顺序逐只选取同格且同场战斗的阵亡尸体，已吞食的移出池子
+    const aliveOgreEntries = [];
     ['blue', 'red'].forEach((side) => {
       getPlayerFlags(game, side).forEach((f) => {
         f.members.forEach((ogre) => {
-          if (!ogre.alive || ogre.templateKey !== 'ogre') return;
-          const cap = Math.floor(ogre.initialMaxHp * 0.2);
-          const sameNodeCorpses = game.fallenThisRound
-            .map((rec) => getUnitAndFlag(game, rec.unitId))
-            .filter((res) => res && !res.unit.alive && !res.unit.devoured && res.flag.nodeId === f.nodeId);
-          if (sameNodeCorpses.length === 0) return;
-          const best = [...sameNodeCorpses].sort((a, c) => c.unit.maxHp - a.unit.maxHp)[0];
-          best.unit.devoured = true;
-          const gain = Math.min(cap, calcScaled(best.unit.maxHp || best.unit.initialMaxHp, 0.5, game.config.rounding));
-          modifyMaxHp(game, ogre, f, gain, null);
+          if (ogre.alive && ogre.templateKey === 'ogre') {
+            aliveOgreEntries.push({ ogre, flag: f });
+          }
         });
       });
     });
+    const sortedOgres = sortBySpeedAndFixedFirstPlayer(
+      game,
+      aliveOgreEntries,
+      (e) => getFlagEffectiveSpd(game, e.flag),
+      (e) => e.flag.side,
+      (e) => e.flag.orderIndex
+    );
+    sortedOgres.forEach(({ ogre, flag }) => {
+      if (!flag.participatedCombatId) return;
+      const cap = Math.floor(ogre.initialMaxHp * 0.2);
+      const sameCombatCorpses = game.fallenThisRound
+        .filter((rec) => rec.nodeId === flag.nodeId && rec.combatId && rec.combatId === flag.participatedCombatId)
+        .map((rec) => getUnitAndFlag(game, rec.unitId))
+        .filter((res) => res && !res.unit.alive && !res.unit.devoured);
+      if (sameCombatCorpses.length === 0) return;
+      const best = [...sameCombatCorpses].sort((a, c) => c.unit.maxHp - a.unit.maxHp)[0];
+      best.unit.devoured = true;
+      const gain = Math.min(cap, calcScaled(best.unit.maxHp || best.unit.initialMaxHp, 0.5, game.config.rounding));
+      modifyMaxHp(game, ogre, flag, gain, null);
+    });
 
+    refreshFlagbearerInspire(game);
     refreshStealthStates(game);
     refreshLoneHeroStates(game);
     computeAllVisions(game);
@@ -2274,14 +2593,19 @@
     return game;
   }
 
+  function hasEffectiveForce(game, side) {
+    if (getPlayerFlags(game, side).length > 0) return true;
+    return (game.pendingSummons || []).some((s) => s.side === side);
+  }
+
   function checkAndFinalizeVictory(game) {
-    const blueAlive = getPlayerFlags(game, 'blue').length > 0;
-    const redAlive = getPlayerFlags(game, 'red').length > 0;
+    const blueForceAlive = hasEffectiveForce(game, 'blue');
+    const redForceAlive = hasEffectiveForce(game, 'red');
     const blueBaseAlive = game.bases.blue.hp === null || game.bases.blue.hp > 0;
     const redBaseAlive = game.bases.red.hp === null || game.bases.red.hp > 0;
 
-    const blueWins = !redAlive || !redBaseAlive;
-    const redWins = !blueAlive || !blueBaseAlive;
+    const blueWins = !redForceAlive || !redBaseAlive;
+    const redWins = !blueForceAlive || !blueBaseAlive;
 
     if (blueWins && redWins) {
       game.stage = 'finished';
@@ -2292,13 +2616,13 @@
     if (blueWins) {
       game.stage = 'finished';
       game.winner = 'blue';
-      game.victoryReason = !redBaseAlive ? '摧毁了哥布林大本营 G' : '消灭了敌方全部部队';
+      game.victoryReason = !redBaseAlive ? '摧毁了哥布林大本营 G' : '消灭了敌方全部有效战力';
       return true;
     }
     if (redWins) {
       game.stage = 'finished';
       game.winner = 'red';
-      game.victoryReason = !blueBaseAlive ? '摧毁了人类大本营 H' : '消灭了敌方全部部队';
+      game.victoryReason = !blueBaseAlive ? '摧毁了人类大本营 H' : '消灭了敌方全部有效战力';
       return true;
     }
     return false;
@@ -2320,7 +2644,7 @@
     }
 
     const view = getPublicViewForSide(game, side);
-    const blocking = getBlockingNodesForSide(game, side);
+    const blocking = getKnownBlockingNodesForSide(game, side);
     const myFlags = getPlayerFlags(game, side);
 
     // 决定攻击与任务优先级
@@ -2384,7 +2708,7 @@
       });
 
       const fullPath = MapMod.findShortestPath(f.nodeId, bestTargetNode, blocking) || MapMod.findShortestPath(f.nodeId, enemyBaseNode, blocking);
-      const steps = MapMod.getMoveRange(getFlagEffectiveSpd(game, f));
+      const steps = getFlagMoveRange(f);
       if (fullPath && fullPath.length > 0) {
         const sliced = fullPath.slice(0, steps);
         const last = sliced[sliced.length - 1];
@@ -2426,6 +2750,10 @@
     canFlagRetreat,
     submitFlagOrder,
     submitSpellOrder,
+    validateCommandResourceConflict,
+    isNodeInCombat,
+    getFlagMoveRange,
+    hasEffectiveForce,
     generateSandboxAiOrders,
     spawnOrdinaryMine,
     spawnHiddenMine,

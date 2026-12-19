@@ -284,16 +284,13 @@
               <option value="red" ${ui.configDraft.FIRST_PLAYER === 'red' ? 'selected' : ''}>始终红方先手</option>
             </select>
           </label>
-          <label class="sb-config-field">单格同方容量上限（非基地）
-            <select id="cfgCap">
-              <option value="2" ${ui.configDraft.nodeCapacity === 2 ? 'selected' : ''}>每格 2 支小旗</option>
-              <option value="3" ${ui.configDraft.nodeCapacity === 3 ? 'selected' : ''}>每格 3 支小旗（默认）</option>
-            </select>
+          <label class="sb-config-field">单格同方容量（V1.0 整合版）
+            <input type="text" value="无上限（含所有格）" disabled />
           </label>
-          <label class="sb-config-field">大本营生命 BASE_HP（待定参数，可配）
+          <label class="sb-config-field">大本营生命 BASE_HP（防御 0）
             <select id="cfgBaseHp">
-              <option value="60" ${ui.configDraft.BASE_HP === 60 ? 'selected' : ''}>60 生命（默认可攻城）</option>
-              <option value="100" ${ui.configDraft.BASE_HP === 100 ? 'selected' : ''}>100 生命</option>
+              <option value="150" ${ui.configDraft.BASE_HP === 150 ? 'selected' : ''}>150 生命（默认）</option>
+              <option value="60" ${ui.configDraft.BASE_HP === 60 ? 'selected' : ''}>60 生命（快速攻城）</option>
               <option value="null" ${ui.configDraft.BASE_HP === null ? 'selected' : ''}>不可摧毁（仅全灭胜）</option>
             </select>
           </label>
@@ -309,7 +306,7 @@
       const host = Eng.getPrimaryUnit(f);
       const ord = g.orders[side].flags[f.id] || { type: 'stay' };
       const spd = Eng.getFlagEffectiveSpd(g, f);
-      const range = MapMod.getMoveRange(spd);
+      const range = Eng.getFlagMoveRange ? Eng.getFlagMoveRange(f) : MapMod.getMoveRange(spd);
       const engaged = g.flags.some((of) => of.nodeId === f.nodeId && of.members.some((m) => m.alive) && of.side !== side);
       const retreatCheck = Eng.canFlagRetreat(g, f);
       const membersStr = f.members.map((m) => `${m.avatar}${m.shortName}(${m.hp}/${m.maxHp})`).join(' + ');
@@ -347,8 +344,9 @@
       `;
     }).join('');
 
-    // 选中节点详情（含战争迷雾提示）
+    // 选中节点详情（含战争迷雾提示、基地血量与 X+2 矿场补刷信息）
     let nodeDetailHtml = `<div><strong>节点 ${selNodeView.nodeId}</strong>：`;
+    const baseSideHere = selNodeView.nodeId === g.bases.blue.nodeId ? 'blue' : selNodeView.nodeId === g.bases.red.nodeId ? 'red' : null;
     if (!selNodeView.visible) {
       nodeDetailHtml += '当前处于战争迷雾中（仅显示已探索地形，无法探知敌军）。</div>';
     } else {
@@ -371,6 +369,23 @@
           }
         });
       }
+      if (baseSideHere) {
+        const bObj = g.bases[baseSideHere];
+        nodeDetailHtml += `<div>🏰 ${baseSideHere === 'blue' ? '人类大本营 H' : '哥布林大本营 G'}：${bObj.hp === null ? '无敌' : `❤️${bObj.hp}/${bObj.maxHp} · 防御 ${g.config.BASE_DEF || 0}（仅受普攻）`}</div>`;
+      }
+      const mineHere = view.ordinaryMines.find((m) => m.nodeId === selNodeView.nodeId);
+      if (mineHere) {
+        const ownerTxt = mineHere.contested ? '争夺中' : mineHere.owner === 'blue' ? '蓝方控制' : mineHere.owner === 'red' ? '红方控制' : '无主';
+        nodeDetailHtml += `<div>⛏️ 普通矿场：${ownerTxt} · 剩余 ${mineHere.remainingPayouts} 次（每次 +2 圣水）</div>`;
+      }
+    }
+    if (g.mineRespawnQueue && g.mineRespawnQueue.length > 0) {
+      const roundsTxt = g.mineRespawnQueue.map((q) => `R${q.respawnAtRound}`).join('、');
+      nodeDetailHtml += `<div style="margin-top:4px;color:#fcd34d">⏳ 普通矿场补刷预约（X+2）：${roundsTxt} 回合初</div>`;
+    }
+    if (g.stalemateHints && g.stalemateHints.length > 0) {
+      const hintTxt = g.stalemateHints.map((h) => `${h.nodeId}(连续${h.streak}回合零减血)`).join('、');
+      nodeDetailHtml += `<div style="margin-top:4px;color:#fda4af">⚠️ 滞留对峙提示：${hintTxt}</div>`;
     }
 
     // 基地圣水增援商店（当前方）
@@ -498,7 +513,7 @@
     root.querySelector('#sbApplyConfig')?.addEventListener('click', () => {
       ui.configDraft.startingElixir = Number(root.querySelector('#cfgElixir').value);
       ui.configDraft.FIRST_PLAYER = root.querySelector('#cfgFirstPlayer').value;
-      ui.configDraft.nodeCapacity = Number(root.querySelector('#cfgCap').value);
+      ui.configDraft.nodeCapacity = Infinity;
       const hpRaw = root.querySelector('#cfgBaseHp').value;
       ui.configDraft.BASE_HP = hpRaw === 'null' ? null : Number(hpRaw);
       ui.showConfig = false;

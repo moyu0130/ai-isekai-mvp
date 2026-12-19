@@ -186,9 +186,9 @@ runTest('T06: 嘲讽/混乱时禁止脱战；合法脱战仍可阵亡，活到�
 });
 
 // ------------------------------------------------------------------
-// T07: 推演一 & 普通矿场账本、同回合争夺 0 收入、累计 3 次 6 费、X+4 仅补刷一次
+// T07: 推演一 & 普通矿场账本、同回合争夺 0 收入、累计 3 次 6 费、X+2 仅补刷一次
 // ------------------------------------------------------------------
-runTest('T07: 普通矿场推演一（同回合抵达0收入，独占累计3次6费，X回合末消失后X+4仅补刷1次）', () => {
+runTest('T07: 普通矿场推演一（同回合抵达0收入，独占累计3次6费，X回合末消失后X+2仅补刷1次）', () => {
   // 子用例 A：推演一（第 3 回合 M3 骑士 vs M7 哥布林抢 M5）
   const gA = Eng.createSandboxGame({ seed: 108, hiddenMineCount: 0, startingElixir: 40 });
   const bKnight = Eng.buyUnit(gA, 'blue', 'knight', 'M3').flag;
@@ -210,7 +210,7 @@ runTest('T07: 普通矿场推演一（同回合抵达0收入，独占累计3次6
   assert.strictEqual(gA.elixir.red, rBefore, '同回合抵达争夺时后手方不得首笔收入');
   assert.strictEqual(gA.ordinaryMines[0].remainingPayouts, 3, '同回合争夺必须保留全部 3 次额度');
 
-  // 子用例 B：独占 3 次累计 6 费 -> 消失于回合 X -> 第 X+4 回合初异地仅补刷 1 个
+  // 子用例 B：独占 3 次累计 6 费 -> 消失于回合 X -> 第 X+2 回合初异地仅补刷 1 个
   const gB = Eng.createSandboxGame({ seed: 109, hiddenMineCount: 0, startingElixir: 40 });
   Eng.buyUnit(gB, 'red', 'shieldbearer', 'G'); // 保持双方均有存活部队，对局不提前结束
   const soloK = Eng.buyUnit(gB, 'blue', 'knight', 'M4').flag;
@@ -230,22 +230,20 @@ runTest('T07: 普通矿场推演一（同回合抵达0收入，独占累计3次6
   assert.strictEqual(gB.elixir.blue, elixStart + 4);
   assert.strictEqual(mine.remainingPayouts, 1);
 
-  // R3 回合初领取第 3 次 (+2，剩 0 次) -> R3 回合末消失并登记 respawnAtRound = 7 (3 + 4)
+  // R3 回合初领取第 3 次 (+2，剩 0 次) -> R3 回合末消失并登记 respawnAtRound = 5 (3 + 2)
   Eng.startNextRound(gB, { skipAutoSpawn: true });
   Eng.resolveRound(gB);
   assert.strictEqual(gB.elixir.blue, elixStart + 6, '总计最多发放 6 费');
   assert.strictEqual(mine.active, false, '第 3 次支付后回合末必须移除');
   assert.strictEqual(gB.mineRespawnQueue.length, 1, '消失后每个矿仅登记一次补刷');
-  assert.strictEqual(gB.mineRespawnQueue[0].respawnAtRound, 7, '第 3 回合消失应于第 7 回合初补刷');
+  assert.strictEqual(gB.mineRespawnQueue[0].respawnAtRound, 5, '第 3 回合消失应于第 5 回合初(X+2)补刷');
 
-  // R4~R6 期间不补刷，R7 回合初精确补刷 1 个
-  for (let r = 4; r <= 6; r++) {
-    Eng.startNextRound(gB, { skipAutoSpawn: true });
-    assert.strictEqual(gB.ordinaryMines.filter((m) => m.active).length, 0, `第 ${r} 回合冷却期不得提前补刷`);
-    Eng.resolveRound(gB);
-  }
-  Eng.startNextRound(gB, { skipAutoSpawn: true }); // R7
-  assert.strictEqual(gB.ordinaryMines.filter((m) => m.active).length, 1, '第 7 回合初必须异地补刷 1 座矿场');
+  // R4 冷却期不补刷，R5 回合初精确补刷 1 个
+  Eng.startNextRound(gB, { skipAutoSpawn: true }); // R4
+  assert.strictEqual(gB.ordinaryMines.filter((m) => m.active).length, 0, '第 4 回合等待期不得提前补刷');
+  Eng.resolveRound(gB);
+  Eng.startNextRound(gB, { skipAutoSpawn: true }); // R5
+  assert.strictEqual(gB.ordinaryMines.filter((m) => m.active).length, 1, '第 5 回合初必须异地补刷 1 座矿场');
   assert.strictEqual(gB.mineRespawnQueue.length, 0, '补刷后队列应清空，不重复生成');
 });
 
@@ -435,6 +433,401 @@ runTest('T12: 双方 AI 在沙盘中自动推进 16 回合（含 40 圣水开局
     Eng.resolveRound(g);
   }
   assert.ok(g.round >= 1 && g.logs.length > 0, '多回合沙盘推演应完整产出有效战报');
+});
+
+// ------------------------------------------------------------------
+// T13: 单格无容量上限 & 基础移速决定步数
+// ------------------------------------------------------------------
+runTest('T13: 37 节点均无容量上限（同格可驻扎 4 支己方小旗）；步数严格按基础移速换算', () => {
+  const g = Eng.createSandboxGame({ seed: 115, hiddenMineCount: 0 });
+  const f1 = Eng.buyUnit(g, 'blue', 'knight', 'M4').flag; // baseSpd 7 => 2步
+  Eng.buyUnit(g, 'blue', 'swordsman', 'M5');
+  Eng.buyUnit(g, 'blue', 'shieldbearer', 'M5');
+  Eng.buyUnit(g, 'blue', 'mage_apprentice', 'M5'); // 已驻 3 支，第 4 支也必须可进入
+  Eng.buyUnit(g, 'red', 'shieldbearer', 'G');
+
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  // 给骑士叠加战斗加速（冲锋/旗手鼓舞假设），不得提升地图步数
+  f1.members[0].spdMultThisRound = 1.5;
+  assert.strictEqual(Eng.getFlagMoveRange(f1), 2, '移速 7 加成后地图步数仍固定为 ceil(7/5)=2');
+
+  const res = Eng.submitFlagOrder(g, 'blue', f1.id, { type: 'move', path: ['M5'] });
+  assert.strictEqual(res.ok, true, '允许移入已有 3 支友军的非基地格 M5');
+  Eng.resolveRound(g);
+  assert.strictEqual(f1.nodeId, 'M5');
+  assert.strictEqual(Eng.getFlagsAtNode(g, 'M5', 'blue').length, 4, '单格应支持 4 支及以上同方小旗并存');
+});
+
+// ------------------------------------------------------------------
+// T14: 双向对向换格拦截 & 折返原地仍计已移动
+// ------------------------------------------------------------------
+runTest('T14: 快方迎面入格取消慢方未起步移动使其原地迎战；绕回起点仍标记已移动', () => {
+  // 子用例 A：对向交换拦停
+  const gA = Eng.createSandboxGame({ seed: 116, hiddenMineCount: 0 });
+  const fastRed = Eng.buyUnit(gA, 'red', 'knight', 'M5').flag; // spd 7 -> 先动
+  const slowBlue = Eng.buyUnit(gA, 'blue', 'swordsman', 'M4').flag; // spd 5 -> 后动
+  Eng.startNextRound(gA, { skipAutoSpawn: true });
+
+  Eng.submitFlagOrder(gA, 'red', fastRed.id, { type: 'move', path: ['M4'] });
+  Eng.submitFlagOrder(gA, 'blue', slowBlue.id, { type: 'move', path: ['M5'] });
+  Eng.resolveRound(gA);
+
+  assert.strictEqual(fastRed.nodeId, 'M4', '快方应成功移入 M4 并停步');
+  assert.strictEqual(slowBlue.nodeId, 'M4', '慢方原定离开 M4 应被先入格的快方拦截并留在 M4 迎战');
+  assert.strictEqual(slowBlue.movedThisRound, false, '被拦截取消未起步的慢方不得标记 movedThisRound');
+  assert.ok(fastRed.members[0].hp < 35, '原地迎战的慢方本回合应正常出手攻击移动进格的快方');
+
+  // 子用例 B：移动后折返原点仍标记 movedThisRound = true
+  const gB = Eng.createSandboxGame({ seed: 117, hiddenMineCount: 0 });
+  const kB = Eng.buyUnit(gB, 'blue', 'knight', 'M2').flag;
+  const rGobB = Eng.buyUnit(gB, 'red', 'goblin', 'M4').flag;
+  Eng.startNextRound(gB, { skipAutoSpawn: true });
+  const moveOrd = Eng.submitFlagOrder(gB, 'blue', kB.id, { type: 'move', path: ['M3', 'M2'] });
+  assert.strictEqual(moveOrd.ok, true);
+  Eng.submitFlagOrder(gB, 'red', rGobB.id, { type: 'move', path: ['M3', 'M2'] });
+  Eng.resolveRound(gB);
+  assert.strictEqual(kB.nodeId, 'M2');
+  assert.strictEqual(kB.movedThisRound, true, '踏出一步后回到原格仍属已移动，不得获得原地出手权');
+});
+
+// ------------------------------------------------------------------
+// T15: 大本营默认 150 HP / 0 DEF、仅受普攻且受嘲讽改向、不触发训练/孤勇/侵略
+// ------------------------------------------------------------------
+runTest('T15: 大本营默认150血0防；仅受普攻且受嘲讽改向打盾卫；拆基地不触发训练与侵略', () => {
+  assert.strictEqual(Eng.DEFAULT_SANDBOX_CONFIG.BASE_HP, 150);
+  assert.strictEqual(Eng.DEFAULT_SANDBOX_CONFIG.BASE_DEF, 0);
+  assert.strictEqual(Eng.DEFAULT_SANDBOX_CONFIG.BASE_GARRISON_BONUS, 0);
+
+  const g = Eng.createSandboxGame({ seed: 118, hiddenMineCount: 0 });
+  assert.strictEqual(g.bases.blue.hp, 150);
+  assert.strictEqual(g.bases.red.hp, 150);
+
+  // 红盾卫在 G 施放嘲讽，蓝剑士 + 蓝哥布林站在 G（未移动）对 BASE_G 普攻 -> 应被嘲讽改向打盾卫；另设红方保留兵 D9 防止中场提前判胜
+  Eng.buyUnit(g, 'red', 'shieldbearer', 'D9');
+  const bSw = Eng.buyUnit(g, 'blue', 'swordsman', 'G').flag;
+  const bGob = Eng.buyUnit(g, 'blue', 'goblin', 'G').flag;
+  const rSh = Eng.buyUnit(g, 'red', 'shieldbearer', 'G').flag;
+
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  g.orders.blue.actionOverrides[bSw.members[0].id] = { skillId: 'basic_attack', targets: ['BASE_G'] };
+  g.orders.red.actionOverrides[rSh.members[0].id] = { skillId: 'taunt', targets: [bSw.members[0].id] };
+  Eng.resolveRound(g);
+
+  assert.strictEqual(g.bases.red.hp, 150, '红盾卫嘲讽生效后，蓝剑士对大本营的普攻应被改向到盾卫而非扣基地血');
+
+  // 移除红盾卫后测试空基普攻不触发剑士训练、不触发哥布林侵略
+  rSh.members[0].alive = false;
+  bSw.members[0].combatParticipatedThisRound = false;
+  const swStacksBefore = bSw.members[0].trainingStacks;
+
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  g.orders.blue.actionOverrides[bGob.members[0].id] = { skillId: 'assassinate', targets: ['BASE_G'] }; // 技能打基地无效落空
+  g.orders.blue.actionOverrides[bSw.members[0].id] = { skillId: 'basic_attack', targets: ['BASE_G'] }; // 普攻有效
+  Eng.resolveRound(g);
+
+  assert.ok(bSw.members[0].hp > 0);
+  assert.ok(g.bases.red.hp < 150, '普攻应直接削减哥布林大本营 G 生命');
+  assert.strictEqual(bSw.members[0].trainingStacks, swStacksBefore, '攻击大本营不触发剑士「训练」');
+  assert.strictEqual(g.aggressionRecords.length, 0, '对大本营不能使用技能且不计入「侵略」');
+});
+
+// ------------------------------------------------------------------
+// T16: 目标失效直接落空不随机改打，空行动轮安全结束不报错
+// ------------------------------------------------------------------
+runTest('T16: §4.4 原定目标先手隐形/阵亡时，攻击直接落空而绝不随机转火他敌', () => {
+  const g = Eng.createSandboxGame({ seed: 119, hiddenMineCount: 0 });
+  const rSh = Eng.buyUnit(g, 'red', 'shieldbearer', 'M5').flag;
+  const rGob = Eng.buyUnit(g, 'red', 'goblin', 'M5').flag;
+  const bSw = Eng.buyUnit(g, 'blue', 'swordsman', 'M5').flag;
+  const bKnight = Eng.buyUnit(g, 'blue', 'knight', 'M5').flag;
+  Eng.buySpell(g, 'red', 'invisibility_spell');
+
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  Eng.submitSpellOrder(g, 'red', 'invisibility_spell', rGob.id); // 速5 先于速3蓝军使哥布林隐形
+  rSh.members[0].ap = 0; // 红盾卫不抢先嘲讽，单独验证隐形失效时的原定目标落空逻辑
+  g.orders.blue.actionOverrides[bSw.members[0].id] = { skillId: 'heavy_strike', targets: [rGob.members[0].id] };
+  g.orders.blue.actionOverrides[bKnight.members[0].id] = { skillId: 'basic_attack', targets: [rGob.members[0].id] };
+  bSw.members[0].spd = 3;
+  bKnight.members[0].spd = 3;
+  bSw.members[0].ap = 1;
+  bKnight.members[0].ap = 1;
+  const shHpBefore = rSh.members[0].hp;
+
+  Eng.resolveRound(g);
+  assert.strictEqual(rGob.members[0].hp, 15, '隐形的红哥布林未受攻击');
+  assert.strictEqual(rSh.members[0].hp, shHpBefore, '目标隐形失效时不得随机改打同格另一敌军红盾卫！');
+});
+
+// ------------------------------------------------------------------
+// T17: 矿场路过不占、撤退撤销待确认 +2、空矿保留原归属与后续易主不补发
+// ------------------------------------------------------------------
+runTest('T17: 矿场路过不领奖；脱战落入同矿撤销待确认+2；空矿保归属与易主下回合生效', () => {
+  // 子用例 A：路过 M5 到 M6，M5 应保持无主且未扣次数
+  const gA = Eng.createSandboxGame({ seed: 120, hiddenMineCount: 0 });
+  const kA = Eng.buyUnit(gA, 'blue', 'knight', 'M4').flag; // 2步可从 M4->M5->M6
+  Eng.buyUnit(gA, 'red', 'shieldbearer', 'G');
+  const mA = Eng.spawnOrdinaryMine(gA, 'M5');
+  Eng.startNextRound(gA, { skipAutoSpawn: true });
+  const bElix = gA.elixir.blue;
+  Eng.submitFlagOrder(gA, 'blue', kA.id, { type: 'move', path: ['M5', 'M6'] });
+  Eng.resolveRound(gA);
+  assert.strictEqual(kA.nodeId, 'M6');
+  assert.strictEqual(mA.owner, null, '路过矿场 M5 到 M6 绝不能占领矿场');
+  assert.strictEqual(mA.remainingPayouts, 3);
+  assert.strictEqual(gA.elixir.blue, bElix);
+
+  // 子用例 B：蓝在 M5 拿到待确认 +2，但红在 Stage 6 从 M6 战斗中撤退并落脚 M5 -> 撤销蓝待确认 +2
+  const gB = Eng.createSandboxGame({ seed: 121, hiddenMineCount: 0 });
+  const bClaimer = Eng.buyUnit(gB, 'blue', 'knight', 'M4').flag;
+  const rRetreater = Eng.buyUnit(gB, 'red', 'knight', 'M6').flag;
+  Eng.buyUnit(gB, 'blue', 'shieldbearer', 'M6'); // 让红骑士在 M6 处于交战状态从而可提交 retreat -> M5
+  const mB = Eng.spawnOrdinaryMine(gB, 'M5');
+  Eng.startNextRound(gB, { skipAutoSpawn: true });
+  const bElixB = gB.elixir.blue;
+  Eng.submitFlagOrder(gB, 'blue', bClaimer.id, { type: 'move', path: ['M5'] });
+  Eng.submitFlagOrder(gB, 'red', rRetreater.id, { type: 'retreat', path: ['M5'] });
+  Eng.resolveRound(gB);
+
+  assert.strictEqual(rRetreater.nodeId, 'M5');
+  assert.strictEqual(mB.contested, true, '红方撤退终点停于 M5 应使矿场转为争夺');
+  assert.strictEqual(mB.remainingPayouts, 3, '待确认额度应被完整退还（保持 3 次）');
+  assert.strictEqual(gB.elixir.blue, bElixB, '蓝方待确认 +2 圣水必须被全额撤销');
+
+  // 子用例 C：已有蓝主矿全员撤空仍保留 blue 归属；后续红独入转移 owner 为 red 且当回合不补发
+  const gC = Eng.createSandboxGame({ seed: 122, hiddenMineCount: 0 });
+  Eng.buyUnit(gC, 'blue', 'shieldbearer', 'H');
+  const bMiner = Eng.buyUnit(gC, 'blue', 'swordsman', 'M5').flag;
+  Eng.buyUnit(gC, 'red', 'swordsman', 'G');
+  const mC = Eng.spawnOrdinaryMine(gC, 'M5');
+  mC.owner = 'blue';
+  mC.remainingPayouts = 2;
+  Eng.startNextRound(gC, { skipAutoSpawn: true }); // round初为blue发第2次，剩1次
+  assert.strictEqual(mC.remainingPayouts, 1);
+  Eng.submitFlagOrder(gC, 'blue', bMiner.id, { type: 'move', path: ['M4'] }); // 蓝撤空
+  Eng.resolveRound(gC);
+  assert.strictEqual(mC.owner, 'blue', '蓝全员撤空后空矿仍保留原归属 blue');
+
+  const mC2 = Eng.spawnOrdinaryMine(gC, 'M3');
+  mC2.owner = 'blue';
+  mC2.remainingPayouts = 2;
+  const rIn = Eng.buyUnit(gC, 'red', 'swordsman', 'M2').flag; // 空位 M2，不与 M4 蓝军交战
+  Eng.startNextRound(gC, { skipAutoSpawn: true });
+  const rElixBefore = gC.elixir.red;
+  assert.strictEqual(Eng.submitFlagOrder(gC, 'red', rIn.id, { type: 'move', path: ['M3'] }).ok, true);
+  Eng.resolveRound(gC);
+  assert.strictEqual(mC2.owner, 'red', '红单独进入原蓝主空矿应立刻转移归属为 red');
+  assert.strictEqual(gC.elixir.red, rElixBefore, '易主当回合不补发额外矿款，待下回合初按新归属领款');
+});
+
+// ------------------------------------------------------------------
+// T18: 隐秘矿双灭0奖、哨塔守军不重刷&易主不发盾、PvP转PvE新场次
+// ------------------------------------------------------------------
+runTest('T18: 隐秘矿同归于尽0奖；哨塔守军不重生且易主不补盾；PvP转PvE新开战斗编号', () => {
+  // 子用例 A：隐秘矿同归于尽 = 0 奖
+  const gA = Eng.createSandboxGame({ seed: 123, hiddenMineCount: 0 });
+  Eng.buyUnit(gA, 'blue', 'shieldbearer', 'H');
+  Eng.buyUnit(gA, 'red', 'shieldbearer', 'G');
+  const hm = Eng.spawnHiddenMine(gA, 'M5');
+  const gd1 = Eng.getFlagById(gA, hm.guardianFlagIds[0]).members[0];
+  const gd2 = Eng.getFlagById(gA, hm.guardianFlagIds[1]).members[0];
+  gd1.alive = false;
+  gd1.hp = 0;
+  const bGob = Eng.buyUnit(gA, 'blue', 'goblin', 'M5').flag;
+  Eng.startNextRound(gA, { skipAutoSpawn: true });
+  const bElix = gA.elixir.blue;
+  gd2.alive = false;
+  gd2.hp = 0;
+  bGob.members[0].alive = false;
+  bGob.members[0].hp = 0;
+  Eng.resolveRound(gA);
+  assert.strictEqual(hm.active, false, '隐秘矿守军全灭后矿场关闭');
+  assert.strictEqual(gA.elixir.blue, bElix, '清剿方与守军同时全灭时蓝方绝不能获得 +8 奖励');
+
+  // 子用例 B：哨塔守军不重生 & 空塔/夺塔易主不发盾
+  const gB = Eng.createSandboxGame({ seed: 124, hiddenMineCount: 0 });
+  Eng.buyUnit(gB, 'blue', 'shieldbearer', 'H');
+  Eng.buyUnit(gB, 'red', 'shieldbearer', 'G'); // 保底锚点防提前判胜
+  const tB = Eng.spawnWatchtower(gB, 'M5');
+  tB.guardianFlagIds.forEach((gid) => {
+    const gf = Eng.getFlagById(gB, gid);
+    gf.members[0].alive = false;
+    gf.members[0].hp = 0;
+  });
+  const bGuard = Eng.buyUnit(gB, 'blue', 'knight', 'M5').flag;
+  Eng.startNextRound(gB, { skipAutoSpawn: true });
+  Eng.resolveRound(gB);
+  assert.strictEqual(tB.owner, 'blue', '哨塔守军全灭后由在场蓝方占领');
+
+  // 蓝撤出，红直接进入空塔易主 -> 不重生守军且不触发 TOWER_SHIELD_PHASE
+  const rCap = Eng.buyUnit(gB, 'red', 'knight', 'M6').flag;
+  Eng.startNextRound(gB, { skipAutoSpawn: true });
+  Eng.submitFlagOrder(gB, 'blue', bGuard.id, { type: 'move', path: ['M4'] });
+  Eng.submitFlagOrder(gB, 'red', rCap.id, { type: 'move', path: ['M5'] });
+  Eng.resolveRound(gB);
+  assert.strictEqual(tB.owner, 'red', '哨塔易主给红方');
+  assert.strictEqual(tB.guardianFlagIds.every((gid) => !Eng.getFlagById(gB, gid).members[0].alive), true, '哨塔易主绝不重生守军');
+  assert.strictEqual(gB.events.filter((e) => e.type === Eng.TOWER_SHIELD_PHASE).length, 0, '空塔易主绝不触发 TOWER_SHIELD_PHASE');
+
+  // 子用例 C：PvP 转为 PvE 视为新战斗场次（更换 combatId）
+  const gC = Eng.createSandboxGame({ seed: 129, hiddenMineCount: 0 });
+  Eng.buyUnit(gC, 'blue', 'shieldbearer', 'H');
+  Eng.buyUnit(gC, 'red', 'shieldbearer', 'G');
+  Eng.spawnWatchtower(gC, 'M5'); // M5 存在中立守军
+  const bHero = Eng.buyUnit(gC, 'blue', 'knight', 'M5').flag;
+  const rHero = Eng.buyUnit(gC, 'red', 'knight', 'M5').flag;
+  bHero.members[0].ap = 0; // 首轮零击杀先建立 PvP+观望 场次
+  rHero.members[0].ap = 0;
+  Eng.startNextRound(gC, { skipAutoSpawn: true });
+  bHero.members[0].ap = 0;
+  rHero.members[0].ap = 0;
+  Eng.resolveRound(gC);
+  const pvpCombatId = gC.combats.M5.combatId;
+  assert.ok(pvpCombatId);
+
+  // 红退出 M5，M5 由三方转为蓝 vs 中立守军(PvE) -> 新建 combatId
+  rHero.nodeId = 'M6';
+  Eng.startNextRound(gC, { skipAutoSpawn: true });
+  bHero.members[0].ap = 0; // 避免首轮清掉守军导致 combat 被删除
+  Eng.resolveRound(gC);
+  assert.ok(gC.combats.M5 && gC.combats.M5.combatId !== pvpCombatId, '玩家间战斗转为玩家对中立守军时必须建立新 combatId');
+});
+
+// ------------------------------------------------------------------
+// T19: 被动同格隔离 & 孤勇不重复补攻速 & 食人魔跨格禁食与按速吞食
+// ------------------------------------------------------------------
+runTest('T19: 非战斗节点被动不生效；孤勇单回合不重复领额外AP；食人魔只吞同格同场尸体', () => {
+  const g = Eng.createSandboxGame({ seed: 125, hiddenMineCount: 0 });
+  const bFlag = Eng.buyUnit(g, 'blue', 'flagbearer', 'M2').flag;
+  const bKn = Eng.buyUnit(g, 'blue', 'knight', 'M2').flag; // 同格非战斗！
+  const rOgreFast = Eng.buyUnit(g, 'red', 'ogre', 'M5').flag;
+  const rOgreOtherNode = Eng.buyUnit(g, 'red', 'ogre', 'M4').flag;
+  const bVictimM5 = Eng.buyUnit(g, 'blue', 'goblin', 'M5').flag;
+  bVictimM5.members[0].hp = 1;
+
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  bVictimM5.members[0].hp = 1;
+  Eng.resolveRound(g);
+
+  assert.strictEqual(Eng.getFlagEffectiveSpd(g, bKn, 'M2'), 7, '非战斗格 M2 旗手鼓舞不增加骑士有效移速');
+  assert.strictEqual(bKn.members[0].loneHeroActive, false, '非战斗格骑士孤勇不生效');
+  assert.ok(rOgreFast.members[0].maxHp > 50, '同格同场参与战斗的食人魔应成功吞食阵亡哥布林增加上限');
+  assert.strictEqual(rOgreOtherNode.members[0].maxHp, 50, 'M4 跨格食人魔严禁吞食 M5 阵亡单位');
+
+  // 若 M2 进入交战（出现红方），同格鼓舞立刻生效为 7 + 1 = 8
+  Eng.buyUnit(g, 'red', 'shieldbearer', 'M2');
+  assert.strictEqual(Eng.getFlagEffectiveSpd(g, bKn, 'M2'), 8, 'M2 进入战斗后同格旗手鼓舞应使骑士移速变为 8');
+});
+
+// ------------------------------------------------------------------
+// T20: 指挥冲突校验、萨满首战跨战斗失效、炒猪排先奶后死、小闪电反噬同格限制
+// ------------------------------------------------------------------
+runTest('T20: 指挥冲突防重用限次技；萨满首战逃入第二场失效；炒猪排先奶后死下马；反噬限定原施法格', () => {
+  const g = Eng.createSandboxGame({ seed: 126, hiddenMineCount: 0 });
+  const actorSw = Eng.buyUnit(g, 'blue', 'swordsman', 'M2').unit;
+  const conflictRes = Eng.validateCommandResourceConflict(
+    actorSw,
+    { skillId: 'heavy_strike', targets: ['x'] },
+    { skillId: 'heavy_strike', targets: ['x'] }
+  );
+  assert.strictEqual(conflictRes.ok, false, '同一剑士不能在常规与指挥中重复动用限1次的奋力一击');
+
+  // 炒猪排精准扣血至0：先回血队友，再阵亡且骑手下马不复制坐骑护符（轻烤：耗10%上限=5，回20%上限=10）
+  const rBoar = Eng.buyUnit(g, 'red', 'jungle_boar', 'M5').flag; // maxHp 50, light_roast cost=5, heal=10
+  const rGobRider = Eng.buyUnit(g, 'red', 'goblin', 'M5').flag;
+  Eng.mountRiderOnFlag(g, 'red', rBoar.id, rGobRider.id);
+  const rAllyInjured = Eng.buyUnit(g, 'red', 'shieldbearer', 'M5').flag;
+  const bSandbag = Eng.buyUnit(g, 'blue', 'shieldbearer', 'M5').flag;
+  rBoar.holyProtectedThisRound = true;
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  rBoar.holyProtectedThisRound = true;
+  bSandbag.members[0].ap = 0; // 仅作交战锚点不抢先攻击队友
+  rBoar.members[0].hp = 5; // 10% of 50 = 5 -> 扣除后恰好归零
+  rAllyInjured.members[0].hp = 10;
+  g.orders.red.actionOverrides[rBoar.members[0].id] = { skillId: 'roast_pork_light', targets: [rAllyInjured.members[0].id] };
+  Eng.resolveRound(g);
+
+  assert.strictEqual(rAllyInjured.members[0].hp, 20, '炒猪排虽使野猪血量归零，仍必须先完成对队友的 +10 治疗');
+  assert.strictEqual(rBoar.members[0].alive, false, '野猪生命扣减至 0 后阵亡');
+  assert.strictEqual(rGobRider.members[0].alive, true, '骑手下马独立存活');
+  const dismountedFlag = Eng.getFlagById(g, rGobRider.members[0].flagId);
+  assert.strictEqual(dismountedFlag.holyProtectedThisRound, false, '下马骑手不复制坐骑的护符状态');
+
+  // 哥布林萨满生涯首次战斗标记：目标脱离原战斗后在其他场阵亡不触发召唤；在原场击杀触发召唤；小闪电反噬仅限原施法格
+  const gS = Eng.createSandboxGame({ seed: 130, hiddenMineCount: 0 });
+  Eng.buyUnit(gS, 'blue', 'shieldbearer', 'H');
+  Eng.buyUnit(gS, 'red', 'shieldbearer', 'G');
+  const rShaman = Eng.buyUnit(gS, 'red', 'goblin_shaman', 'M5').flag;
+  const bTarget1 = Eng.buyUnit(gS, 'blue', 'knight', 'M5').flag;
+  const bTarget2 = Eng.buyUnit(gS, 'blue', 'goblin', 'M5').flag;
+  const rKiller = Eng.buyUnit(gS, 'red', 'ogre', 'M5').flag;
+  Eng.buyUnit(gS, 'red', 'shieldbearer', 'M6');
+  Eng.startNextRound(gS, { skipAutoSpawn: true });
+  bTarget1.members[0].ap = 0;
+  bTarget2.members[0].ap = 0;
+  rShaman.members[0].ap = 0;
+  rKiller.members[0].ap = 0;
+  Eng.submitFlagOrder(gS, 'blue', bTarget1.id, { type: 'retreat', path: ['M6'] });
+  Eng.resolveRound(gS); // 触发萨满开局在 M5 给 bTarget1/bTarget2 打标记，且 bTarget1 逃往 M6 结束原战斗绑定
+  assert.strictEqual(rShaman.members[0].hasUsedMark, true);
+  assert.strictEqual(bTarget1.members[0].goblinMarkList.length, 0, '逃出原战斗后旧场次萨满标记应清除');
+  assert.strictEqual(bTarget2.members[0].goblinMarkList.length, 1, '留在原战斗内的目标应保留标记');
+
+  // R2：令萨满提前阵亡并在 M5 原战斗击杀 bTarget2 -> 仍为红方登记 1 个召唤；M6 击杀逃离的 bTarget1 不登记召唤
+  rShaman.members[0].alive = false;
+  bTarget2.members[0].hp = 1;
+  bTarget1.members[0].hp = 1;
+  Eng.startNextRound(gS, { skipAutoSpawn: true });
+  bTarget2.members[0].hp = 1;
+  bTarget1.members[0].hp = 1;
+  Eng.resolveRound(gS);
+  assert.strictEqual(gS.pendingSummons.length, 1, '仅原场战斗内的 bTarget2 阵亡触发萨满召唤，逃往 M6 阵亡的 bTarget1 不触发');
+
+  // 小闪电反噬限定 castNodeId='M5' 不伤 M2 单位
+  const gL = Eng.createSandboxGame({ seed: 131, hiddenMineCount: 0 });
+  const bUnitM2 = Eng.buyUnit(gL, 'blue', 'swordsman', 'M2').flag;
+  Eng.buyUnit(gL, 'red', 'shieldbearer', 'G');
+  gL.pendingLightnings.push({
+    casterId: 'dead_mage',
+    casterSide: 'blue',
+    targetId: 'dead_target',
+    castNodeId: 'M5',
+    snapshotAtk: 4,
+    triggerRound: 2
+  });
+  gL.round = 1;
+  Eng.startNextRound(gL, { skipAutoSpawn: true });
+  assert.strictEqual(bUnitM2.members[0].hp, 20, '原施法格 M5 无可见己方存活单位时，小闪电反噬直接落空，不得跨格劈到 M2');
+});
+
+// ------------------------------------------------------------------
+// T21: 回合末同时判胜平局、召唤兵视作有效战力（破基先判负）、零减血滞留提示
+// ------------------------------------------------------------------
+runTest('T21: 回合末同时判胜平局；待召唤计有效战力但破基优先败北；连续2回合零减血产生滞留提示', () => {
+  // A. pendingSummon 保底 + 破基必败 + 同时满足判 draw
+  const gA = Eng.createSandboxGame({ seed: 127, hiddenMineCount: 0, BASE_HP: 10 });
+  Eng.buyUnit(gA, 'blue', 'shieldbearer', 'H');
+  gA.pendingSummons.push({ side: 'red', summonRound: 2 }); // 红无场上活旗，但有 pendingSummon
+  Eng.startNextRound(gA, { skipAutoSpawn: true });
+  assert.strictEqual(Eng.hasEffectiveForce(gA, 'red'), true, '已确认召唤应计为有效战力');
+  Eng.resolveRound(gA);
+  assert.notStrictEqual(gA.stage, 'finished', '红方虽无场上活旗但有 pendingSummon 且基地未毁时，暂不判负');
+
+  gA.bases.red.hp = 0; // 红大本营被毁 -> 即使仍有 pendingSummon 也判负
+  gA.bases.blue.hp = 0; // 且蓝大本营同回合也毁 -> 平局 draw
+  Eng.resolveRound(gA);
+  assert.strictEqual(gA.winner, 'draw', '双方同时满足胜利条件时必须裁定为 draw');
+
+  // B. 连续 2 回合 0 减血产生 stalemateHints
+  const gB = Eng.createSandboxGame({ seed: 128, hiddenMineCount: 0 });
+  const bS = Eng.buyUnit(gB, 'blue', 'swordsman', 'M5').flag;
+  const rS = Eng.buyUnit(gB, 'red', 'swordsman', 'M5').flag;
+  for (let round = 1; round <= 2; round++) {
+    Eng.startNextRound(gB, { skipAutoSpawn: true });
+    bS.members[0].ap = 0; // 双方无动作 -> 0 减血
+    rS.members[0].ap = 0;
+    Eng.resolveRound(gB);
+  }
+  assert.strictEqual(gB.stalemateHints.length, 1, '同格连续 2 回合零减血且阵营未变必须触发 stalemateHints 提示');
 });
 
 // 汇总输出
