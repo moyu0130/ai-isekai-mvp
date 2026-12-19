@@ -7,6 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131826'/%3E%3Crect x='3' y='3' width='58' height='58' rx='12' fill='none' stroke='%23e2b857' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-size='34' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E" />
   <title>AI 异世界 · 同步暗牌战术对战</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="sandbox.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -48,6 +49,10 @@
       </div>
 
       <div class="top-actions">
+        <div class="mode-capsule-switch" role="group" aria-label="游戏版本切换">
+          <button type="button" class="mode-capsule-btn active" id="btnSwitchSandbox">🗺️ 棋盘沙盘 V1.0</button>
+          <button type="button" class="mode-capsule-btn" id="btnSwitchArena">⚔️ 经典竞技场</button>
+        </div>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleSettings" title="查看或自定义对局规则">⚙ 规则设置</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 10 名角色、2 张场外法术与核心机制速查">📖 规则速查</button>
         <button type="button" class="btn btn-outline btn-sm battle-only hidden" id="btnRestartDraft">↺ 重选阵容</button>
@@ -281,6 +286,9 @@
       </aside>
     </main>
 
+    <!-- 棋盘沙盘模式 V1.0 工作区（默认由 sandbox-ui.js 激活，不影响经典竞技场 DOM ID） -->
+    <section id="sandboxApp" class="sandbox-app hidden" aria-label="棋盘沙盘模式"></section>
+
     <!-- 第一回合坐骑（座狼/丛林野猪）骑乘选择弹窗 -->
     <div class="modal-backdrop hidden" id="mountModal" role="dialog" aria-modal="true" aria-labelledby="mountModalTitle">
       <div class="modal-card choice-card">
@@ -511,5 +519,8 @@
   </div>
 
   <script src="game.js"></script>
+  <script src="sandbox-map.js"></script>
+  <script src="sandbox-engine.js"></script>
+  <script src="sandbox-ui.js"></script>
 </body>
 </html>

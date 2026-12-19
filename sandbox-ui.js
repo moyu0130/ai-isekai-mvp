@@ -1,0 +1,639 @@
+/**
+ * 《AI 异世界》棋盘沙盘模式 V1.0（整合版）— 交互界面与模式切换控制器
+ */
+(function () {
+  'use strict';
+  if (typeof document === 'undefined' || !window.SandboxMap || !window.SandboxEngine) return;
+
+  const MapMod = window.SandboxMap;
+  const Eng = window.SandboxEngine;
+  const $ = (id) => document.getElementById(id);
+
+  const SANDBOX_PRESETS = {
+    balanced: {
+      label: '⚖ 均衡三线军团 (39费)',
+      blueUnits: ['knight', 'flagbearer', 'swordsman', 'shieldbearer', 'mage_apprentice', 'swordsman', 'shieldbearer', 'flagbearer', 'knight', 'swordsman'],
+      blueSpells: ['holy_talisman'],
+      redUnits: ['ogre', 'jungle_boar', 'goblin_shaman', 'goblin', 'wolf', 'goblin', 'goblin_shaman', 'wolf', 'ogre', 'goblin'],
+      redSpells: ['invisibility_spell']
+    },
+    rush: {
+      label: '🐎 快攻夺矿阵 (40费)',
+      blueUnits: ['knight', 'knight', 'knight', 'flagbearer', 'swordsman', 'swordsman', 'shieldbearer', 'goblin', 'goblin', 'goblin', 'goblin'],
+      blueSpells: ['holy_talisman'],
+      redUnits: ['wolf', 'goblin', 'wolf', 'goblin', 'goblin', 'goblin', 'jungle_boar', 'goblin_shaman', 'goblin_shaman', 'ogre'],
+      redSpells: ['invisibility_spell', 'holy_talisman']
+    }
+  };
+
+  const ui = {
+    activeMode: 'sandbox', // 'sandbox' | 'arena'
+    game: null,
+    viewerSide: 'blue', // PvE 始终 'blue'；PvP 随 planning_blue / planning_red 切换
+    selectedFlagId: null,
+    selectedNodeId: 'M5',
+    hoverNodeId: null,
+    orderMode: 'move', // 'move' | 'retreat'
+    pendingSpellKey: null,
+    mountPickMode: null, // mountFlagId
+    showConfig: false,
+    configDraft: { ...Eng.DEFAULT_SANDBOX_CONFIG }
+  };
+
+  function getViewerSide() {
+    if (!ui.game) return 'blue';
+    if (ui.game.config.mode === 'pvp' && ui.game.stage === 'planning_red') return 'red';
+    return 'blue';
+  }
+
+  function initNewSandboxGame(customCfg = null) {
+    const cfg = customCfg ? { ...ui.configDraft, ...customCfg } : { ...ui.configDraft };
+    ui.game = Eng.createSandboxGame(cfg);
+    ui.selectedFlagId = null;
+    ui.selectedNodeId = 'M5';
+    ui.pendingSpellKey = null;
+    ui.mountPickMode = null;
+    ui.viewerSide = 'blue';
+
+    // 默认配好两套可立即开战的三线精锐部队（玩家也可清零重买，或直接加买增援）
+    deployBalancedBundle('blue');
+    deployBalancedBundle('red');
+    Eng.startNextRound(ui.game);
+
+    const firstFlags = Eng.getPlayerFlags(ui.game, 'blue');
+    if (firstFlags.length > 0) ui.selectedFlagId = firstFlags[0].id;
+    renderSandbox();
+  }
+
+  function deployBalancedBundle(side) {
+    const g = ui.game;
+    const budget = g.elixir[side];
+    if (side === 'blue') {
+      const picks = budget >= 50
+        ? ['knight', 'knight', 'flagbearer', 'mage_apprentice', 'swordsman', 'shieldbearer', 'jungle_boar', 'goblin_shaman', 'goblin', 'shieldbearer', 'swordsman']
+        : ['knight', 'flagbearer', 'mage_apprentice', 'swordsman', 'shieldbearer', 'knight', 'swordsman', 'shieldbearer', 'flagbearer'];
+      const spells = ['holy_talisman', 'invisibility_spell'];
+      picks.forEach((k) => { if (g.elixir[side] >= Eng.UNIT_TEMPLATES[k].cost) Eng.buyUnit(g, side, k); });
+      spells.forEach((sk) => { if (g.elixir[side] >= Eng.SPELLS[sk].cost) Eng.buySpell(g, side, sk); });
+    } else {
+      const picks = budget >= 50
+        ? ['ogre', 'jungle_boar', 'goblin_shaman', 'goblin', 'wolf', 'goblin_shaman', 'goblin', 'ogre', 'knight', 'swordsman']
+        : ['ogre', 'jungle_boar', 'goblin_shaman', 'goblin', 'wolf', 'goblin', 'goblin_shaman', 'ogre', 'goblin'];
+      const spells = ['invisibility_spell', 'holy_talisman'];
+      picks.forEach((k) => { if (g.elixir[side] >= Eng.UNIT_TEMPLATES[k].cost) Eng.buyUnit(g, side, k); });
+      spells.forEach((sk) => { if (g.elixir[side] >= Eng.SPELLS[sk].cost) Eng.buySpell(g, side, sk); });
+      // 自动为红方坐骑合体
+      const mounts = Eng.getPlayerFlags(g, side).filter((f) => f.members[0].templateKey === 'wolf' || f.members[0].templateKey === 'jungle_boar');
+      mounts.forEach((mf) => {
+        const cap = mf.members[0].templateKey === 'wolf' ? 1 : 2;
+        const cands = Eng.getPlayerFlags(g, side).filter((cf) => cf.id !== mf.id && cf.nodeId === mf.nodeId && cf.members.length === 1);
+        cands.forEach((cf) => {
+          if (mf.members.length - 1 < cap) Eng.mountRiderOnFlag(g, side, mf.id, cf.id);
+        });
+      });
+    }
+  }
+
+  function switchTopMode(targetMode) {
+    ui.activeMode = targetMode;
+    const isSandbox = targetMode === 'sandbox';
+    $('btnSwitchSandbox')?.classList.toggle('active', isSandbox);
+    $('btnSwitchArena')?.classList.toggle('active', !isSandbox);
+
+    $('sandboxApp')?.classList.toggle('hidden', !isSandbox);
+    $('mainLayout')?.classList.toggle('hidden', isSandbox);
+    $('timelineBar')?.classList.toggle('hidden', isSandbox || !$('battleStage') || $('battleStage').classList.contains('hidden'));
+    $('phaseTracker')?.classList.toggle('hidden', isSandbox);
+
+    if (isSandbox) {
+      if (!ui.game) initNewSandboxGame();
+      else renderSandbox();
+    }
+  }
+
+  function getReachableForSelected() {
+    const g = ui.game;
+    const side = getViewerSide();
+    if (!g || !ui.selectedFlagId) return {};
+    const flag = Eng.getFlagById(g, ui.selectedFlagId);
+    if (!flag || flag.side !== side || !flag.members.some((m) => m.alive)) return {};
+    return Eng.getLegalMoveTargets(g, flag);
+  }
+
+  function buildSvgMapHtml(view) {
+    const g = ui.game;
+    const side = getViewerSide();
+    const reachable = getReachableForSelected();
+    const selFlag = ui.selectedFlagId ? Eng.getFlagById(g, ui.selectedFlagId) : null;
+
+    // 路径高亮边集合
+    const previewEdges = new Set();
+    let previewPath = null;
+    if (selFlag && ui.hoverNodeId && reachable[ui.hoverNodeId]) {
+      previewPath = [selFlag.nodeId, ...reachable[ui.hoverNodeId]];
+    } else if (selFlag && g.orders[side].flags[selFlag.id]?.path?.length > 0) {
+      previewPath = [selFlag.nodeId, ...g.orders[side].flags[selFlag.id].path];
+    }
+    if (previewPath) {
+      for (let i = 0; i < previewPath.length - 1; i++) {
+        previewEdges.add(`${previewPath[i]}-${previewPath[i + 1]}`);
+        previewEdges.add(`${previewPath[i + 1]}-${previewPath[i]}`);
+      }
+    }
+
+    const edgesSvg = MapMod.EDGES.map(([a, b]) => {
+      const na = MapMod.NODES[a];
+      const nb = MapMod.NODES[b];
+      const isCross = !na.isMainLane || !nb.isMainLane ? (na.lane !== nb.lane || na.lane === 'cross') : na.lane !== nb.lane;
+      const isPreview = previewEdges.has(`${a}-${b}`);
+      const cls = `sb-edge ${isCross ? 'cross' : ''} ${isPreview ? 'path-preview' : ''}`;
+      return `<line class="${cls}" x1="${na.x}" y1="${na.y}" x2="${nb.x}" y2="${nb.y}" />`;
+    }).join('');
+
+    const nodesSvg = MapMod.NODE_IDS.map((nid) => {
+      const n = MapMod.NODES[nid];
+      const nv = view.nodes[nid];
+      const mine = view.ordinaryMines.find((m) => m.nodeId === nid);
+      const hmine = view.hiddenMines.find((hm) => hm.nodeId === nid);
+      const tower = view.watchtowers.find((t) => t.nodeId === nid);
+
+      const classes = ['sb-node-group'];
+      classes.push(nv.visible ? 'visible' : 'fogged');
+      if (nv.towerScouted) classes.push('tower-scouted');
+      if (reachable[nid]) classes.push('reachable');
+      if (ui.selectedNodeId === nid) classes.push('selected');
+      if (nv.combatRevealed) classes.push('combat');
+      if (nid === 'H') classes.push('base-blue');
+      if (nid === 'G') classes.push('base-red');
+
+      const r = n.isBase ? 26 : 19;
+
+      // 任务徽标
+      let questTag = '';
+      if (mine) {
+        const ownerBadge = mine.contested ? '⚔' : mine.owner === 'blue' ? '🔵' : mine.owner === 'red' ? '🔴' : '⚪';
+        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#fde047">⛏${ownerBadge}${mine.remainingPayouts}</text>`;
+      } else if (hmine) {
+        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#c084fc">🗝废矿(8费)</text>`;
+      } else if (tower) {
+        const tOwner = tower.owner === 'blue' ? '🔵' : tower.owner === 'red' ? '🔴' : '⚪';
+        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#7dd3fc">🗼${tOwner}</text>`;
+      }
+
+      // 棋盘小旗显示（严格遵守战争迷雾）
+      const tokens = [];
+      if (nv.myFlags.length > 0) {
+        const myIcons = nv.myFlags.map((f) => Eng.getPrimaryUnit(f).avatar + (f.stealthed ? '🌫' : '')).join('');
+        tokens.push(`<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="12" fill="#e0f2fe">${side === 'blue' ? '🔵' : '🔴'}${nv.myFlags.length > 1 ? `×${nv.myFlags.length}` : ''} ${myIcons}</text>`);
+      }
+      if (nv.enemyInfo.length > 0) {
+        const enemyStr = nv.enemyInfo.map((ei) => {
+          const dot = ei.side === 'blue' ? '🔵' : ei.side === 'red' ? '🔴' : '🟤';
+          if (ei.detailed) {
+            const p = ei.members[0];
+            return `${dot}${p.avatar}`;
+          }
+          return `${dot}×${ei.flagCount}`;
+        }).join(' ');
+        const yOff = nv.myFlags.length > 0 ? 17 : 5;
+        tokens.push(`<text x="${n.x}" y="${n.y + yOff}" text-anchor="middle" font-size="11" fill="#fecaca">${enemyStr}</text>`);
+      }
+
+      const stepBadge = reachable[nid]
+        ? `<circle cx="${n.x + r - 3}" cy="${n.y - r + 3}" r="8" fill="#10b981"/><text x="${n.x + r - 3}" y="${n.y - r + 7}" text-anchor="middle" font-size="10" font-weight="700" fill="#052e16">${reachable[nid].length}</text>`
+        : '';
+
+      return `
+        <g class="${classes.join(' ')}" data-node="${nid}">
+          <circle class="sb-node-circle" cx="${n.x}" cy="${n.y}" r="${r}" />
+          ${questTag}
+          ${tokens.join('')}
+          ${stepBadge}
+          <text class="sb-node-label" x="${n.x}" y="${n.y + r + 13}">${n.isBase ? n.label : n.id}</text>
+        </g>
+      `;
+    }).join('');
+
+    return `
+      <svg class="sandbox-svg" viewBox="0 0 1120 460" aria-label="三线棋盘沙盘地图">
+        ${edgesSvg}
+        ${nodesSvg}
+      </svg>
+    `;
+  }
+
+  function renderSandbox() {
+    const root = $('sandboxApp');
+    const g = ui.game;
+    if (!root || !g) return;
+
+    const side = getViewerSide();
+    const view = Eng.getPublicViewForSide(g, side);
+    const dn = view.dayNight;
+    const isNight = dn.phase === 'night';
+    const myFlags = Eng.getPlayerFlags(g, side);
+    const selFlag = ui.selectedFlagId ? Eng.getFlagById(g, ui.selectedFlagId) : null;
+    const selNodeView = view.nodes[ui.selectedNodeId] || view.nodes.M5;
+
+    const blueFlagsCnt = Eng.getPlayerFlags(g, 'blue').length;
+    const redFlagsCnt = Eng.getPlayerFlags(g, 'red').length;
+
+    // 顶部沙盘 HUD
+    const hudHtml = `
+      <div class="sandbox-hud ${isNight ? 'night-mode' : ''}">
+        <div class="sandbox-hud-group">
+          <span class="sb-pill ${isNight ? 'night' : 'day'}">${dn.icon} 第 <strong>${g.round}</strong> 回合 · ${dn.label}（互见${dn.unitVision}步 / 塔矿${dn.towerVision}步）</span>
+          <span class="sb-pill blue">🏰 人类基地 H：<strong>${g.bases.blue.hp === null ? '无敌' : `${g.bases.blue.hp}/${g.bases.blue.maxHp}`}</strong> · 💧 ${g.elixir.blue} 圣水 · 🚩 ${blueFlagsCnt} 旗</span>
+          <span class="sb-pill red">🏰 哥布林基地 G：<strong>${g.bases.red.hp === null ? '无敌' : `${g.bases.red.hp}/${g.bases.red.maxHp}`}</strong> · 💧 ${g.config.mode === 'pvp' && side === 'blue' ? '保密' : g.elixir.red} 圣水 · 🚩 ${redFlagsCnt} 旗</span>
+          <span class="sb-pill">⚡ 固定同速先手：<strong>${g.config.FIRST_PLAYER === 'blue' ? '蓝方' : '红方'}</strong></span>
+        </div>
+        <div class="sandbox-hud-group">
+          <select id="sbModeSel" class="speed-select" aria-label="沙盘模式">
+            <option value="pve" ${g.config.mode === 'pve' ? 'selected' : ''}>🤖 人机对战</option>
+            <option value="pvp" ${g.config.mode === 'pvp' ? 'selected' : ''}>🎭 双人热座</option>
+          </select>
+          <select id="sbDiffSel" class="speed-select ${g.config.mode === 'pvp' ? 'hidden' : ''}" aria-label="沙盘 AI 难度">
+            <option value="easy" ${g.config.aiDifficulty === 'easy' ? 'selected' : ''}>🌱 轻松AI</option>
+            <option value="normal" ${g.config.aiDifficulty === 'normal' ? 'selected' : ''}>⚔️ 标准AI</option>
+            <option value="hard" ${g.config.aiDifficulty === 'hard' ? 'selected' : ''}>🔥 困难AI</option>
+            <option value="master" ${g.config.aiDifficulty === 'master' ? 'selected' : ''}>👑 大师AI</option>
+          </select>
+          <button type="button" class="btn btn-ghost btn-sm" id="sbBtnConfig">⚙ 沙盘参数</button>
+          <button type="button" class="btn btn-outline btn-sm" id="sbBtnRestart">↺ 新开一局</button>
+        </div>
+      </div>
+    `;
+
+    // 可选配置面板
+    const configDrawerHtml = ui.showConfig ? `
+      <div class="sb-card">
+        <div class="sb-section-head">
+          <h3>⚙ 棋盘沙盘规则配置（修改后点击「应用并新开一局」生效）</h3>
+          <button type="button" class="btn btn-ghost btn-xs" id="sbCloseConfig">收起</button>
+        </div>
+        <div class="sb-config-grid">
+          <label class="sb-config-field">开局圣水 (40 / 50)
+            <select id="cfgElixir">
+              <option value="40" ${ui.configDraft.startingElixir === 40 ? 'selected' : ''}>40 点圣水（标准）</option>
+              <option value="50" ${ui.configDraft.startingElixir === 50 ? 'selected' : ''}>50 点圣水（大军）</option>
+            </select>
+          </label>
+          <label class="sb-config-field">固定同速先手 (FIRST_PLAYER)
+            <select id="cfgFirstPlayer">
+              <option value="blue" ${ui.configDraft.FIRST_PLAYER === 'blue' ? 'selected' : ''}>始终蓝方先手</option>
+              <option value="red" ${ui.configDraft.FIRST_PLAYER === 'red' ? 'selected' : ''}>始终红方先手</option>
+            </select>
+          </label>
+          <label class="sb-config-field">单格同方容量上限（非基地）
+            <select id="cfgCap">
+              <option value="2" ${ui.configDraft.nodeCapacity === 2 ? 'selected' : ''}>每格 2 支小旗</option>
+              <option value="3" ${ui.configDraft.nodeCapacity === 3 ? 'selected' : ''}>每格 3 支小旗（默认）</option>
+            </select>
+          </label>
+          <label class="sb-config-field">大本营生命 BASE_HP（待定参数，可配）
+            <select id="cfgBaseHp">
+              <option value="60" ${ui.configDraft.BASE_HP === 60 ? 'selected' : ''}>60 生命（默认可攻城）</option>
+              <option value="100" ${ui.configDraft.BASE_HP === 100 ? 'selected' : ''}>100 生命</option>
+              <option value="null" ${ui.configDraft.BASE_HP === null ? 'selected' : ''}>不可摧毁（仅全灭胜）</option>
+            </select>
+          </label>
+        </div>
+        <div>
+          <button type="button" class="btn btn-primary btn-sm" id="sbApplyConfig">✓ 应用配置并新开沙盘</button>
+        </div>
+      </div>
+    ` : '';
+
+    // 当前操作方的全部存活小旗卡片
+    const flagCardsHtml = myFlags.map((f) => {
+      const host = Eng.getPrimaryUnit(f);
+      const ord = g.orders[side].flags[f.id] || { type: 'stay' };
+      const spd = Eng.getFlagEffectiveSpd(g, f);
+      const range = MapMod.getMoveRange(spd);
+      const engaged = g.flags.some((of) => of.nodeId === f.nodeId && of.members.some((m) => m.alive) && of.side !== side);
+      const retreatCheck = Eng.canFlagRetreat(g, f);
+      const membersStr = f.members.map((m) => `${m.avatar}${m.shortName}(${m.hp}/${m.maxHp})`).join(' + ');
+      const ordText = ord.type === 'move' ? `🏃 行军 → ${ord.path.join('→')}` : ord.type === 'retreat' ? `💨 脱战 → ${ord.path.join('→')}` : '🛡️ 原地留守';
+      const canMount = (host.templateKey === 'wolf' && f.members.length < 2) || (host.templateKey === 'jungle_boar' && f.members.length < 3);
+
+      return `
+        <div class="sb-flag-card ${ui.selectedFlagId === f.id ? 'selected' : ''}" data-flag-id="${f.id}">
+          <div class="sb-flag-top">
+            <span>${host.avatar} ${host.name} @ <strong>${f.nodeId}</strong></span>
+            <span>💨速${spd}(走${range}格)</span>
+          </div>
+          <div class="sb-flag-meta">${membersStr}${f.stealthed ? ' · 🌫️隐形' : ''}${f.holyProtectedThisRound ? ' · 🧿护符' : ''}</div>
+          <div class="sb-flag-meta" style="color:#fde68a">${ordText}</div>
+          <div class="sb-flag-actions">
+            <button type="button" class="btn btn-ghost btn-xs sb-btn-stay" data-fid="${f.id}">留守</button>
+            ${engaged ? `<button type="button" class="btn btn-ghost btn-xs sb-btn-retreat" data-fid="${f.id}" ${retreatCheck.ok ? '' : `disabled title="${retreatCheck.reason}"`}>💨 脱战</button>` : ''}
+            ${canMount && !engaged ? `<button type="button" class="btn btn-ghost btn-xs sb-btn-mount" data-fid="${f.id}">🐺 挂载同格队友</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // 场外法术快捷释放条
+    const mySpells = g.spells[side];
+    const spellBtnsHtml = mySpells.owned.map((sk) => {
+      const sp = Eng.SPELLS[sk];
+      const used = Boolean(mySpells.used[sk]);
+      const planned = g.orders[side].spells[sk];
+      const isPending = ui.pendingSpellKey === sk;
+      return `
+        <button type="button" class="spell-dock-btn ${used ? 'used' : isPending ? 'active' : planned ? 'planned' : ''}" data-spell-key="${sk}" ${used ? 'disabled' : ''}>
+          ${sp.avatar} ${sp.name}(速${sp.spd}) ${used ? '已用' : isPending ? '→请点己方小旗' : planned ? `→${Eng.getPrimaryUnit(Eng.getFlagById(g, planned.targetFlagId))?.shortName} ✓` : ''}
+        </button>
+      `;
+    }).join('');
+
+    // 选中节点详情（含战争迷雾提示）
+    let nodeDetailHtml = `<div><strong>节点 ${selNodeView.nodeId}</strong>：`;
+    if (!selNodeView.visible) {
+      nodeDetailHtml += '当前处于战争迷雾中（仅显示已探索地形，无法探知敌军）。</div>';
+    } else {
+      const hereEnemies = selNodeView.enemyInfo;
+      if (hereEnemies.length === 0 && selNodeView.myFlags.length === 0) {
+        nodeDetailHtml += '视野内暂无部队。</div>';
+      } else {
+        nodeDetailHtml += '</div>';
+        selNodeView.myFlags.forEach((f) => {
+          const ms = f.members.map((m) => `${m.avatar}${m.shortName} ❤️${m.hp}/${m.maxHp} 🛡️${m.shield}`).join(' · ');
+          nodeDetailHtml += `<div>${side === 'blue' ? '🔵' : '🔴'} 我方小旗：${ms}</div>`;
+        });
+        hereEnemies.forEach((ei) => {
+          const dot = ei.side === 'blue' ? '🔵' : ei.side === 'red' ? '🔴' : '🟤';
+          if (ei.detailed) {
+            const ms = ei.members.map((m) => `${m.avatar}${m.name} ❤️${m.hp}/${m.maxHp}${m.shield > 0 ? ` 🛡️${m.shield}` : ''}`).join(' · ');
+            nodeDetailHtml += `<div>${dot} 同格公开：${ms}${ei.stealthed ? ' (🌫️隐形不可选)' : ''}</div>`;
+          } else {
+            nodeDetailHtml += `<div>${dot} 视距侦察：发现 <strong>${ei.flagCount}</strong> 支敌方小旗（具体兵种与血量未进同格前保密）</div>`;
+          }
+        });
+      }
+    }
+
+    // 基地圣水增援商店（当前方）
+    const myElixir = g.elixir[side];
+    const shopHtml = Object.values(Eng.UNIT_TEMPLATES).map((tpl) => `
+      <button type="button" class="sb-shop-btn sb-buy-unit" data-key="${tpl.key}" ${myElixir < tpl.cost || g.stage === 'finished' ? 'disabled' : ''}>
+        <span>${tpl.avatar} ${tpl.name}</span>
+        <span>${tpl.cost}水</span>
+      </button>
+    `).join('');
+
+    const spellShopHtml = Object.values(Eng.SPELLS).map((sp) => {
+      const owned = mySpells.owned.includes(sp.key);
+      return `
+        <button type="button" class="sb-shop-btn sb-buy-spell" data-skey="${sp.key}" ${owned || myElixir < sp.cost || g.stage === 'finished' ? 'disabled' : ''}>
+          <span>${sp.avatar} ${sp.name}</span>
+          <span>${owned ? '已持有' : `${sp.cost}水`}</span>
+        </button>
+      `;
+    }).join('');
+
+    // 过滤战争迷雾战报日志：只展示 visibility === 'all' || visibility === side
+    const visibleLogs = g.logs.filter((l) => l.visibility === 'all' || l.visibility === side).slice(-60).reverse();
+    const logsHtml = visibleLogs.map((l) => `<div class="sb-log-item ${l.category}">[R${l.round}] ${l.text}</div>`).join('');
+
+    // 胜负横幅
+    const victoryBanner = g.stage === 'finished' ? `
+      <div class="sb-card" style="border-color:#facc15;background:rgba(250,204,21,0.12)">
+        <div class="sb-section-head">
+          <h3>🏆 对局结束：${g.winner === 'blue' ? '🔵 蓝方（人类）获胜！' : g.winner === 'red' ? '🔴 红方（哥布林）获胜！' : '⚖ 双方同归于尽'}</h3>
+          <button type="button" class="btn btn-primary btn-sm" id="sbBtnPlayAgain">再来一局</button>
+        </div>
+        <div style="font-size:12.5px">胜利原因：${g.victoryReason} · 共进行 ${g.round} 回合。</div>
+      </div>
+    ` : '';
+
+    root.innerHTML = `
+      ${hudHtml}
+      ${configDrawerHtml}
+      ${victoryBanner}
+      <div class="sandbox-workspace">
+        <div class="sandbox-board-col">
+          <div class="sandbox-map-card ${isNight ? 'night-mode' : ''}">
+            <div class="map-legend">
+              <div class="map-legend-items">
+                <span>🟢 可达节点（角标为步数）</span>
+                <span>🟡 哨塔单向侦察</span>
+                <span>🔴 同格交战公开</span>
+                <span>⛏️ 普通矿场(2费×3次)</span>
+                <span>🗝️ 隐秘废矿(8费)</span>
+                <span>🗼 第15回合哨塔(侦察+5护盾)</span>
+              </div>
+              <div>当前视角：<strong>${side === 'blue' ? '🔵 蓝方统帅' : '🔴 红方统帅'}</strong></div>
+            </div>
+            <div class="sandbox-svg-wrap" id="sbSvgWrap">
+              ${buildSvgMapHtml(view)}
+            </div>
+          </div>
+
+          <div class="sandbox-command-panel">
+            <div class="sb-section-head">
+              <h3>🚩 秘密调兵指令台（点击己方小旗后，再点击棋盘绿色节点下达「行军」或「脱战」）</h3>
+              <div class="sandbox-hud-group">
+                ${spellBtnsHtml}
+                <button type="button" class="btn btn-primary" id="sbBtnCommit" ${g.stage === 'finished' ? 'disabled' : ''}>
+                  ${g.config.mode === 'pvp' && side === 'blue' ? '🔒 锁定蓝方指令 → 交由红方' : '⚔️ 锁定指令并结算本回合'}
+                </button>
+              </div>
+            </div>
+            <div class="sb-flag-grid">
+              ${flagCardsHtml || '<div class="sb-flag-meta">当前无存活小旗。</div>'}
+            </div>
+          </div>
+        </div>
+
+        <div class="sb-side-col">
+          <div class="sb-card">
+            <div class="sb-section-head">
+              <h3>🔎 节点侦察情报</h3>
+            </div>
+            <div class="sb-node-detail-box">${nodeDetailHtml}</div>
+          </div>
+
+          <div class="sb-card">
+            <div class="sb-section-head">
+              <h3>⛺ 大本营圣水兵营（余 ${myElixir} 圣水）</h3>
+            </div>
+            <div class="sb-shop-grid">${shopHtml}${spellShopHtml}</div>
+          </div>
+
+          <div class="sb-card">
+            <div class="sb-section-head">
+              <h3>📜 沙盘战报（遵守战争迷雾）</h3>
+            </div>
+            <div class="sb-log-box">${logsHtml || '<div class="sb-log-item">第 1 回合准备就绪，请调度三线部队！</div>'}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindSandboxEvents(root);
+  }
+
+  function bindSandboxEvents(root) {
+    const g = ui.game;
+    const side = getViewerSide();
+
+    root.querySelector('#sbModeSel')?.addEventListener('change', (e) => {
+      ui.configDraft.mode = e.target.value;
+      initNewSandboxGame();
+    });
+    root.querySelector('#sbDiffSel')?.addEventListener('change', (e) => {
+      ui.configDraft.aiDifficulty = e.target.value;
+      g.config.aiDifficulty = e.target.value;
+      renderSandbox();
+    });
+    root.querySelector('#sbBtnConfig')?.addEventListener('click', () => {
+      ui.showConfig = !ui.showConfig;
+      renderSandbox();
+    });
+    root.querySelector('#sbCloseConfig')?.addEventListener('click', () => {
+      ui.showConfig = false;
+      renderSandbox();
+    });
+    root.querySelector('#sbApplyConfig')?.addEventListener('click', () => {
+      ui.configDraft.startingElixir = Number(root.querySelector('#cfgElixir').value);
+      ui.configDraft.FIRST_PLAYER = root.querySelector('#cfgFirstPlayer').value;
+      ui.configDraft.nodeCapacity = Number(root.querySelector('#cfgCap').value);
+      const hpRaw = root.querySelector('#cfgBaseHp').value;
+      ui.configDraft.BASE_HP = hpRaw === 'null' ? null : Number(hpRaw);
+      ui.showConfig = false;
+      initNewSandboxGame();
+    });
+
+    root.querySelector('#sbBtnRestart')?.addEventListener('click', () => initNewSandboxGame());
+    root.querySelector('#sbBtnPlayAgain')?.addEventListener('click', () => initNewSandboxGame());
+
+    // 点击节点：若选中己方小旗且节点在可达范围则直接下达行军/脱战，否则查看节点情报
+    root.querySelectorAll('.sb-node-group').forEach((el) => {
+      el.addEventListener('click', () => {
+        const nid = el.dataset.node;
+        ui.selectedNodeId = nid;
+        const reachable = getReachableForSelected();
+        if (ui.selectedFlagId && reachable[nid] && g.stage !== 'finished') {
+          const flag = Eng.getFlagById(g, ui.selectedFlagId);
+          const engaged = g.flags.some((of) => of.nodeId === flag.nodeId && of.members.some((m) => m.alive) && of.side !== side);
+          const type = engaged || ui.orderMode === 'retreat' ? 'retreat' : 'move';
+          const res = Eng.submitFlagOrder(g, side, flag.id, { type, path: reachable[nid] });
+          if (!res.ok) Eng.addSandboxLog?.(g, `⚠️ ${res.reason}`, side);
+          ui.orderMode = 'move';
+        }
+        renderSandbox();
+      });
+    });
+
+    // 选小旗 / 给待释放法术选目标 / 挂载队友
+    root.querySelectorAll('.sb-flag-card').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const fid = el.dataset.flagId;
+        if (ui.pendingSpellKey) {
+          Eng.submitSpellOrder(g, side, ui.pendingSpellKey, fid);
+          ui.pendingSpellKey = null;
+          renderSandbox();
+          return;
+        }
+        if (ui.mountPickMode && ui.mountPickMode !== fid) {
+          Eng.mountRiderOnFlag(g, side, ui.mountPickMode, fid);
+          ui.mountPickMode = null;
+          renderSandbox();
+          return;
+        }
+        ui.selectedFlagId = fid;
+        ui.orderMode = 'move';
+        const f = Eng.getFlagById(g, fid);
+        if (f) ui.selectedNodeId = f.nodeId;
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.sb-btn-stay').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Eng.submitFlagOrder(g, side, btn.dataset.fid, { type: 'stay' });
+        ui.selectedFlagId = btn.dataset.fid;
+        ui.orderMode = 'move';
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.sb-btn-retreat').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.selectedFlagId = btn.dataset.fid;
+        ui.orderMode = 'retreat';
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.sb-btn-mount').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mountFlag = Eng.getFlagById(g, btn.dataset.fid);
+        const candidates = Eng.getPlayerFlags(g, side).filter(
+          (cf) => cf.id !== mountFlag.id && cf.nodeId === mountFlag.nodeId && cf.members.length === 1
+        );
+        if (candidates.length === 1) {
+          Eng.mountRiderOnFlag(g, side, mountFlag.id, candidates[0].id);
+        } else if (candidates.length > 1) {
+          ui.mountPickMode = mountFlag.id;
+        }
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.spell-dock-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sk = btn.dataset.spellKey;
+        ui.pendingSpellKey = ui.pendingSpellKey === sk ? null : sk;
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.sb-buy-unit').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = Eng.buyUnit(g, side, btn.dataset.key);
+        if (res.ok) ui.selectedFlagId = res.flag.id;
+        renderSandbox();
+      });
+    });
+
+    root.querySelectorAll('.sb-buy-spell').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Eng.buySpell(g, side, btn.dataset.skey);
+        renderSandbox();
+      });
+    });
+
+    root.querySelector('#sbBtnCommit')?.addEventListener('click', () => {
+      if (g.stage === 'finished') return;
+      if (g.config.mode === 'pvp' && g.stage === 'planning_blue') {
+        g.stage = 'planning_red';
+        const redFlags = Eng.getPlayerFlags(g, 'red');
+        ui.selectedFlagId = redFlags[0]?.id || null;
+        renderSandbox();
+        return;
+      }
+
+      if (g.config.mode === 'pve') {
+        Eng.generateSandboxAiOrders(g, 'red');
+      }
+      Eng.resolveRound(g);
+      if (g.stage !== 'finished') {
+        Eng.startNextRound(g);
+      }
+      const nextFlags = Eng.getPlayerFlags(g, 'blue');
+      if (!ui.selectedFlagId || !Eng.getFlagById(g, ui.selectedFlagId)?.members.some((m) => m.alive)) {
+        ui.selectedFlagId = nextFlags[0]?.id || null;
+      }
+      renderSandbox();
+    });
+  }
+
+  // 绑定顶栏模式切换按钮并在浏览器默认展示棋盘沙盘 V1.0
+  $('btnSwitchSandbox')?.addEventListener('click', () => switchTopMode('sandbox'));
+  $('btnSwitchArena')?.addEventListener('click', () => switchTopMode('arena'));
+
+  switchTopMode('sandbox');
+})();
