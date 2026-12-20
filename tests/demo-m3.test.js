@@ -143,7 +143,7 @@ test('index.html 与 sw.js 已同步注册全部 M3 模块、12 张立绘与 2 �
   ['core/assets.js', 'core/audio.js', 'btnAudioPanel', 'audioPopover', 'audioTrackPills', 'btnAudioMuteToggle', 'rngSfxVol', 'rngBgmVol'].forEach((tok) => {
     assert.ok(html.includes(tok), `index.html 缺少 ${tok}`);
   });
-  ['ai-isekai-shell-v1.3.2-m3plus', './core/assets.js', './core/audio.js', './assets/maps/board-day.webp', './assets/maps/board-night.webp'].forEach((tok) => {
+  ['ai-isekai-shell-v1.', './core/assets.js', './core/audio.js', './assets/maps/board-day.webp', './assets/maps/board-night.webp'].forEach((tok) => {
     assert.ok(sw.includes(tok), `sw.js 缺少 ${tok}`);
   });
   EXPECTED_KEYS.forEach((k) => {

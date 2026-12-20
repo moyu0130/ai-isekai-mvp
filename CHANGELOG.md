@@ -5,6 +5,15 @@
 
 ---
 
+## [v1.0.0 Demo 正式版 / 里程碑 M4 发布收口] - 2026-12-20
+
+- **版本标识与 PWA 定稿**：[`demo-shell.js`](demo-shell.js) / [`index.html`](index.html) 统一标识为 **`DEMO v1.0 正式版`**；[`sw.js`](sw.js) 缓存升级为 `ai-isekai-shell-v1.4.0-demo`。
+- **新增 M4 综合验收套件（[`tests/demo-m4.test.js`](tests/demo-m4.test.js)）**：覆盖 `APP_SHELL` 31 项零死链校验、线上静态资源总体积预算（**`1010.1 KB` / `0.99 MB` < `5 MB`**）、4 关教学战役数据对齐与沙盘战役推演零死锁、四档沙盘压力与性能（平均 `resolveRound` **`0.91–1.18 ms` < `50 ms`**）、同种子 100% 确定性复现及 `DemoStorage` 序列化往返校验。
+- **文档收口**：新增 [`README.md`](README.md) 及仓库根目录 [`../Demo-v1.0-盲测与发布验收手册.md`](../Demo-v1.0-盲测与发布验收手册.md)。
+- **全量回归**：全部 15 个 JS 文件语法检查通过，8 套测试（`core-m1` 3/3、`demo-m2` 5/5、`demo-m3` 4/4、`demo-m4` 6/6、`ai` 14/14、`sandbox` 21/21、`rules` 21/21、`tutorial` 4/4）合计 **78/78 通过**。
+
+---
+
 ## [未发布 / Demo M3+ 动态多声部配乐与全景战棋棋盘] - 2026-12-20
 
 - **动态战局多声部配乐系统（[`core/audio.js`](core/audio.js) / [`demo-shell.js`](demo-shell.js) / [`game.js`](game.js) / [`sandbox-ui.js`](sandbox-ui.js)）**：

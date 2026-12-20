@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'ai-isekai-shell-v1.3.2-m3plus';
+const CACHE_NAME = 'ai-isekai-shell-v1.4.0-demo';
 const APP_SHELL = [
   './',
   './index.html',

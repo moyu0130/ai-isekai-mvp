@@ -193,7 +193,7 @@
           <div class="demo-title-brand">
             <div class="demo-title-emblem" aria-hidden="true">⚔</div>
             <div>
-              <h1>AI 异世界 <span class="demo-version-pill">DEMO v1.2 · M2</span></h1>
+              <h1>AI 异世界 <span class="demo-version-pill">DEMO v1.0 正式版</span></h1>
               <p>同步暗牌 · 战争迷雾 · 多轮攻速博弈 · 离线可安装 PWA</p>
             </div>
           </div>
@@ -552,7 +552,7 @@
     if (!summary) return;
     const payload = JSON.stringify({
       exportedAt: new Date().toISOString(),
-      game: 'AI异世界 Demo v1.2 (M2)',
+      game: 'AI异世界 Demo v1.0',
       ...summary
     }, null, 2);
     try {
