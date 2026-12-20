@@ -137,10 +137,54 @@ function runSandboxMatch(difficulty, seed, maxRounds = 24) {
 test('四档自由沙盘压力测试 + 单回合结算耗时 < 50ms', () => {
   ['easy', 'normal', 'hard', 'master'].forEach((diff, idx) => {
     const res = runSandboxMatch(diff, 20261220 + idx, 20);
-    console.log(`   (${diff}: ${res.roundsRun} 回合, 平均 resolveRound = ${res.avgResolveMs.toFixed(2)} ms, 终态=${res.summary.winner})`);
+    console.log(`   (${diff}: ${res.roundsRun} 回合, 平均 resolveRound = ${res.avgResolveMs.toFixed(2)} ms, status=${res.summary.status}, winner=${res.summary.winner})`);
     assert.ok(res.avgResolveMs < 50, `${diff} 平均结算超时: ${res.avgResolveMs.toFixed(2)} ms`);
     assert.ok(Number.isFinite(res.summary.sideStats.blue.dmgDealt));
   });
+});
+
+test('P0/P1 专项回归：未完局非平局、第 4 关预算与昼夜文案校准、种子格式化', () => {
+  // 1. 未完局必须返回 status='unfinished' 且 winner=null（绝不误记为 'draw'）
+  const g = Eng.createSandboxGame({ mode: 'pve', seed: 30303, BASE_HP: 60, hiddenMineCount: 0 });
+  Eng.buyUnit(g, 'blue', 'knight', 'M2');
+  Eng.buyUnit(g, 'red', 'goblin', 'M7');
+  Eng.startNextRound(g, { skipAutoSpawn: true });
+  Eng.resolveRound(g);
+  const midSum = Eng.getMatchSummary(g);
+  assert.strictEqual(midSum.status, 'unfinished');
+  assert.strictEqual(midSum.winner, null);
+
+  // 2. 第 4 关：红方法术清单与 26 圣水预算严格一致，提示无内部常量名且准确描述第 14 回合黑夜
+  const lv4 = Campaign.getLevel(4);
+  const lv4Setup = Campaign.setupSandboxCampaignGame(Eng, lv4);
+  assert.deepStrictEqual(lv4.redSpells, ['holy_talisman']);
+  assert.strictEqual(lv4Setup.game.spells.red.owned.includes('invisibility_spell'), false);
+  assert.strictEqual(lv4Setup.runtimeHint.includes('TOWER_SHIELD_PHASE'), false);
+  assert.ok(lv4Setup.runtimeHint.includes('第 14 回合') && lv4Setup.runtimeHint.includes('黑夜'), `昼夜提示不准确: ${lv4Setup.runtimeHint}`);
+
+  // 3. 战绩存档统一记录十六进制 seedLabel
+  Storage.resetSave();
+  const saved = Storage.recordMatchResult({
+    mode: 'campaign',
+    difficulty: 'easy',
+    playerSide: 'blue',
+    winner: 'blue',
+    rounds: 3,
+    seed: 10101,
+    reason: '第 1 关'
+  });
+  assert.strictEqual(saved.recentMatches[0].seedLabel, '002775');
+  Storage.resetSave();
+
+  // 4. 源码契约：game.js 冻结 b.scenario 并支持 startBattle(opts.seed)；index.html 改为「补全普攻」
+  const gameSrc = fs.readFileSync(path.join(ROOT, 'game.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const tutSrc = fs.readFileSync(path.join(ROOT, 'tutorial.js'), 'utf8');
+  assert.ok(gameSrc.includes('scenario: state.activeScenario ? { ...state.activeScenario } : null'));
+  assert.ok(gameSrc.includes('async function startBattle(opts = null)'));
+  assert.ok(gameSrc.includes('if (!b.recordedResult)'));
+  assert.ok(htmlSrc.includes('补全普攻'));
+  assert.ok(tutSrc.includes('getActiveCampaign'));
 });
 
 test('同种子自由沙盘 100% 确定性复现', () => {

@@ -52,8 +52,29 @@
     roast_pork_heavy: '与轻制共用限次；自损 20% 上限生命为队友回 50% 野猪上限生命。'
   };
 
+  const DIFF_NOTES = {
+    easy: '轻松档（推荐新手）：AI 行动更分散、少用高危连招，适合熟悉节奏。',
+    normal: '标准档：AI 会主动集中火力并分兵支援，强度较轻松档明显提升。',
+    hard: '困难档：AI 会预留守军、保护核心并针对性处理骑乘单位。',
+    master: '大师档：AI 具备跨轮预判、先手截断与先锋探格策略，极具挑战。'
+  };
+
+  function loadPreferredDiff() {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('ai_isekai_preferred_diff_v1') : null;
+      if (['easy', 'normal', 'hard', 'master'].includes(saved)) return saved;
+    } catch (_) { /* ignore */ }
+    return 'easy';
+  }
+
+  function savePreferredDiff(diff) {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('ai_isekai_preferred_diff_v1', diff);
+    } catch (_) { /* ignore */ }
+  }
+
   const shellState = {
-    selectedDiff: 'normal',
+    selectedDiff: loadPreferredDiff(),
     archiveTab: 'codex', // 'codex' | 'stats' | 'decks'
     lastArenaSummary: null,
     lastArenaCampaign: null
@@ -164,6 +185,22 @@
     const levels = camp ? camp.getAllLevels() : [];
     const clearedSet = new Set(save.campaign.completedLevels || []);
     const unlocked = Math.max(1, Number(save.campaign.unlockedLevel) || 1);
+    const isFreshSave = clearedSet.size === 0 && (save.stats.totalMatches || 0) === 0;
+    const arenaActive = Boolean(window.ArenaController?.hasActiveBattle?.());
+    const arenaScenario = arenaActive ? window.ArenaController?.getActiveScenario?.() : null;
+    const sbActive = Boolean(window.SandboxUIController?.hasActiveGame?.());
+    const sbCampaign = sbActive ? window.SandboxUIController?.getActiveCampaign?.() : null;
+    const hasRealActiveGame = arenaActive || sbActive;
+    const resumeLabel = arenaActive
+      ? (arenaScenario?.campaignLevel ? `▶ 继续第 ${arenaScenario.campaignLevel} 关` : '▶ 继续当前竞技场')
+      : sbActive
+        ? (sbCampaign?.id ? `▶ 继续第 ${sbCampaign.id} 关` : '▶ 继续当前沙盘')
+        : '';
+
+    const firstUnlockedUnfinished = levels.find((lv) => !clearedSet.has(lv.id) && (lv.id <= unlocked));
+    const campaignCtaHtml = firstUnlockedUnfinished
+      ? `<button type="button" class="btn btn-primary btn-sm" id="btnTitleStartCampaignPrimary">▶ ${isFreshSave ? '开始第 1 关' : `继续第 ${firstUnlockedUnfinished.id} 关`}</button>`
+      : '';
 
     const campaignHtml = levels.map((lv) => {
       const isCleared = clearedSet.has(lv.id);
@@ -208,7 +245,10 @@
           <section class="demo-menu-section featured">
             <div class="demo-section-head">
               <h2>📖 4 关教学战役（推荐首次游玩）</h2>
-              <span class="demo-section-badge">循序解锁 ${clearedSet.size}/4</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span class="demo-section-badge">循序解锁 ${clearedSet.size}/4</span>
+                ${campaignCtaHtml}
+              </div>
             </div>
             <div class="demo-campaign-list">
               ${campaignHtml || '<div class="demo-campaign-sub">战役模块未加载。</div>'}
@@ -216,13 +256,14 @@
           </section>
 
           <section class="demo-entry-stack">
-            <div class="demo-entry-card primary">
+            <div class="demo-entry-card ${isFreshSave ? '' : 'primary'}">
               <h3>🗺️ 棋盘沙盘（主推模式）</h3>
               <p>三线大地图、战争迷雾、普通矿场与隐秘废矿、第 15 回合暗夜哨塔与基地攻城。</p>
               <div class="demo-entry-row">
                 <div class="demo-diff-pills">${diffPillsHtml}</div>
-                <button type="button" class="btn btn-primary" id="btnTitleEnterSandbox">开始沙盘</button>
+                <button type="button" class="btn ${isFreshSave ? 'btn-outline' : 'btn-primary'}" id="btnTitleEnterSandbox">开始沙盘</button>
               </div>
+              <div class="demo-diff-note">${DIFF_NOTES[shellState.selectedDiff] || ''}</div>
             </div>
 
             <div class="demo-entry-card">
@@ -238,7 +279,7 @@
               <p>查看 V1.0 全角色/法术图鉴、历史胜负记录、最近 20 局种子复现与自定义阵容槽（最多 6 套）。</p>
               <div class="demo-entry-row">
                 <button type="button" class="btn btn-ghost" id="btnTitleOpenArchive">打开档案</button>
-                <button type="button" class="btn btn-ghost" id="btnTitleDismiss">继续当前对局</button>
+                ${hasRealActiveGame ? `<button type="button" class="btn btn-outline btn-sm" id="btnTitleDismiss">${escapeHtml(resumeLabel)}</button>` : ''}
               </div>
             </div>
           </section>
@@ -263,20 +304,36 @@
       btn.addEventListener('click', () => {
         getAudio()?.playSfx?.('select');
         shellState.selectedDiff = btn.dataset.diff;
+        savePreferredDiff(shellState.selectedDiff);
         renderTitleScreen();
       });
     });
 
+    overlay.querySelector('#btnTitleStartCampaignPrimary')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('lock');
+      if (firstUnlockedUnfinished) launchCampaignLevel(firstUnlockedUnfinished.id);
+    });
+
     overlay.querySelector('#btnTitleEnterSandbox')?.addEventListener('click', () => {
+      if (sbActive && sbCampaign?.id && typeof window.confirm === 'function') {
+        const ok = window.confirm(`当前有未完成的「${sbCampaign.title || '教学战役'}」，新开自由沙盘将离开该关卡，确定继续吗？`);
+        if (!ok) return;
+      }
       getAudio()?.playSfx?.('lock');
       closeTitleScreen();
       window.SandboxUIController?.startNewGame?.({ aiDifficulty: shellState.selectedDiff });
     });
 
     overlay.querySelector('#btnTitleEnterArena')?.addEventListener('click', () => {
+      if (arenaActive && arenaScenario?.campaignLevel) {
+        const ok = typeof window.confirm === 'function'
+          ? window.confirm(`当前有未完成的「${arenaScenario.title || '教学战役'}」，新开自由竞技场选人将放弃本局，确定继续吗？`)
+          : true;
+        if (!ok) return;
+        window.ArenaController?.resetToDraft?.();
+      }
       getAudio()?.playSfx?.('lock');
       closeTitleScreen();
-      window.ArenaController?.clearScenario?.();
       window.SandboxUIController?.switchTopMode?.('arena');
     });
 
@@ -288,6 +345,11 @@
     overlay.querySelector('#btnTitleDismiss')?.addEventListener('click', () => {
       getAudio()?.playSfx?.('click');
       closeTitleScreen();
+      if (arenaActive) {
+        window.SandboxUIController?.switchTopMode?.('arena');
+      } else if (sbActive) {
+        window.SandboxUIController?.switchTopMode?.('sandbox');
+      }
     });
   }
 
@@ -422,7 +484,12 @@
         const modeLabel = rec.mode === 'sandbox' ? '沙盘' : rec.mode === 'arena' ? '竞技场' : '战役';
         const outcomeLabel = rec.outcome === 'win' ? '胜' : rec.outcome === 'loss' ? '负' : '平';
         const outcomeCls = `outcome-${rec.outcome}`;
-        const seedText = rec.seed !== null && rec.seed !== undefined ? String(rec.seed) : '-';
+        const seedHex = rec.seedLabel
+          ? `#${String(rec.seedLabel).replace(/^#/, '').toUpperCase()}`
+          : (rec.seed !== null && rec.seed !== undefined && Number.isFinite(Number(rec.seed))
+            ? `#${(Number(rec.seed) >>> 0).toString(16).toUpperCase().padStart(6, '0')}`
+            : '-');
+        const seedText = seedHex;
         return `
           <tr>
             <td>${modeLabel}</td>
@@ -471,11 +538,19 @@
         btn.addEventListener('click', () => {
           const seedVal = btn.dataset.seed;
           if (!seedVal || seedVal === '-') return;
+          const fallbackPrompt = () => {
+            if (typeof window.prompt === 'function') window.prompt('剪贴板不可用，请手动复制种子：', seedVal);
+          };
           if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(seedVal).catch(() => {});
+            navigator.clipboard.writeText(seedVal)
+              .then(() => {
+                btn.textContent = '已复制';
+                setTimeout(() => { btn.textContent = seedVal; }, 1000);
+              })
+              .catch(fallbackPrompt);
+          } else {
+            fallbackPrompt();
           }
-          btn.textContent = '已复制';
-          setTimeout(() => { btn.textContent = seedVal; }, 1000);
         });
       });
 
@@ -582,6 +657,7 @@
         winner: summary.winner,
         rounds: summary.rounds,
         seed: summary.seed,
+        seedLabel: summary.seedLabel,
         reason: isCampaign ? `${campaignCfg.title} · ${summary.victoryReason}` : summary.victoryReason
       });
       if (isCampaign && summary.winner === 'blue') {
@@ -605,6 +681,7 @@
         winner: summary.winner,
         rounds: summary.rounds,
         seed: summary.seed,
+        seedLabel: summary.seedLabel,
         reason: isCampaign ? `${campaignCfg.title} · ${summary.victoryReason}` : summary.victoryReason
       });
       if (isCampaign && summary.winner === 'blue') {

@@ -1640,7 +1640,7 @@
     });
   }
 
-  async function startBattle() {
+  async function startBattle(opts = null) {
     // P0-02：开战入口强制再次校验费用与合法性，杜绝任何绕过
     const check = validateDraft(['blue', 'red']);
     if (!check.valid) {
@@ -1659,10 +1659,13 @@
 
       battleTokenCounter += 1;
       const token = battleTokenCounter;
-      const seed = state.pendingSeedOverride !== null && state.pendingSeedOverride !== undefined
+      const explicitSeed = opts && opts.seed !== undefined && opts.seed !== null
+        ? opts.seed
+        : (state.pendingSeedOverride !== null && state.pendingSeedOverride !== undefined ? state.pendingSeedOverride : null);
+      const seed = explicitSeed !== null
         ? {
-            num: Number(state.pendingSeedOverride) >>> 0,
-            label: (Number(state.pendingSeedOverride) >>> 0).toString(16).toUpperCase().padStart(6, '0')
+            num: Number(explicitSeed) >>> 0,
+            label: (Number(explicitSeed) >>> 0).toString(16).toUpperCase().padStart(6, '0')
           }
         : generateSeed();
       const settingsSnapshot = { ...state.settings };
@@ -1690,6 +1693,12 @@
       state.screen = 'battle';
       state.battle = {
         token,
+        matchId: `arena_${token}_${seed.label}`,
+        scenario: state.activeScenario ? { ...state.activeScenario } : null,
+        recordedResult: false,
+        keyMoment: null,
+        tauntKnightRedirected: false,
+        commandKnightTriggered: false,
         cancelled: false,
         seedLabel: seed.label,
         rng: createSeededRng(seed.num),
@@ -4905,9 +4914,15 @@
       const subPlanList = (planObj && planObj.commandSubPlans) || buildDefaultCommandSubPlans(targetCard);
       const subByMember = new Map(subPlanList.map((sp) => [sp.memberId, sp]));
 
-      $('revealDesc').textContent = `挥旗「指挥」${targetCard.shortName} 在当前顺位立即额外行动！`;
+      $('revealDesc').textContent = `挥旗「指挥」${targetCard.shortName} [指挥插入·耗1攻速] 在当前顺位立即额外行动！`;
+      if (actor.side === 'blue' && targetCard.templateKey === 'knight') {
+        state.battle.commandKnightTriggered = true;
+        if (!state.battle.keyMoment) {
+          state.battle.keyMoment = `第 ${state.battle.round} 回合，${actor.name}「指挥」让 ${targetCard.name} 提前插入行动（消耗 1 攻速）！`;
+        }
+      }
       addLog(
-        `🚩 ${actor.name} 发动「${skill.name}」，号令 ${targetCard.name}${riders.length > 0 ? '（含骑手）' : ''}在当前轮旗手顺位立即额外行动一次！`,
+        `🚩 [指挥插入·耗1攻速] ${actor.name} 发动「${skill.name}」，号令 ${targetCard.name}${riders.length > 0 ? '（含骑手）' : ''}在当前轮旗手顺位立即额外行动一次！`,
         logSide,
         '不开启新轮次/新回合，目标另行支付 1 点攻速且受本回合技能次数与状态限制'
       );
@@ -5252,6 +5267,12 @@
       } else {
         target.tauntedById = attacker.id;
         notes.push('被「嘲讽」锁定');
+        if (state.battle && attacker.side === 'blue' && target.templateKey === 'knight') {
+          state.battle.tauntKnightRedirected = true;
+          if (!state.battle.keyMoment) {
+            state.battle.keyMoment = `第 ${state.battle.round} 回合，${attacker.name} 先制「嘲讽」命中 ${target.name}，将其攻击目标改向盾卫！`;
+          }
+        }
       }
     }
     if (opts.id === 'magic_ball' && target.hp > 0) {
@@ -5804,11 +5825,39 @@
     });
     const sortedByMvp = [...unitSummaries].sort((a, z) => (z.dmgDealt + z.kills * 15) - (a.dmgDealt + a.kills * 15));
     const mvpUnit = sortedByMvp[0] || null;
+    const scenario = b.scenario || null;
     if (mvpUnit) {
       const mvpRow = document.createElement('div');
       mvpRow.className = 'victory-mvp-row';
       mvpRow.innerHTML = `<strong>🏅 本场 MVP：${mvpUnit.avatar} ${mvpUnit.name}</strong>（输出 ${fmtNum(mvpUnit.dmgDealt)} · 击杀 ${mvpUnit.kills}）`;
       statsEl.appendChild(mvpRow);
+    }
+    if (b.keyMoment) {
+      const kmRow = document.createElement('div');
+      kmRow.className = 'victory-key-moment';
+      kmRow.innerHTML = `⚡ <strong>关键转折</strong>：${b.keyMoment}`;
+      statsEl.appendChild(kmRow);
+    }
+    if (scenario?.campaignLevel === 1 && winner !== 'blue') {
+      const topRed = sortedByMvp.find((u) => u.side === 'red');
+      const coach = document.createElement('div');
+      coach.className = 'victory-coach-box';
+      const demoHtml = Array.isArray(scenario.demoSteps) && scenario.demoSteps.length > 0
+        ? `<details style="margin-top:6px"><summary style="cursor:pointer;color:#f7d780">📖 查看首回合破局示范</summary><ul style="margin:6px 0 0;padding-left:18px;font-size:12px">${scenario.demoSteps.map((s) => `<li>${s}</li>`).join('')}</ul></details>`
+        : '';
+      coach.innerHTML = `
+        <strong>💡 失败复盘与提示</strong>：${topRed ? `敌方 <strong>${topRed.name}</strong> 本局打出了 <strong>${fmtNum(topRed.dmgDealt)}</strong> 点输出。` : ''}建议先让盾卫用「嘲讽」拉住集火、下轮用「守卫」叠盾自保，剑士优先重击集火红方骑士。
+        ${demoHtml}
+      `;
+      statsEl.appendChild(coach);
+    }
+    if (scenario?.campaignLevel === 2 && winner === 'blue') {
+      const optRow = document.createElement('div');
+      optRow.className = 'victory-key-moment';
+      optRow.innerHTML = b.commandKnightTriggered
+        ? '⭐ <strong>可选挑战达成</strong>：已用旗手「指挥」让骑士提前行动！'
+        : '☆ <strong>可选挑战未触发</strong>：下次可尝试用旗手「指挥」让骑士提前插队出手。';
+      statsEl.appendChild(optRow);
     }
     unitSummaries.forEach((u) => {
       const row = document.createElement('div');
@@ -5817,10 +5866,11 @@
     });
 
     const summary = {
-      mode: state.activeScenario?.campaignLevel ? 'campaign' : 'arena',
+      mode: scenario?.campaignLevel ? 'campaign' : 'arena',
+      matchId: b.matchId,
       gameMode: state.mode,
-      campaignLevel: state.activeScenario?.campaignLevel || null,
-      campaignTitle: state.activeScenario?.title || null,
+      campaignLevel: scenario?.campaignLevel || null,
+      campaignTitle: scenario?.title || null,
       winner,
       victoryReason: extraReason || (winner === 'draw' ? '双方全灭' : '全歼敌方阵容'),
       rounds: b.round,
@@ -5829,6 +5879,12 @@
       seed: Number(parseInt(b.seedLabel, 16)) || 0,
       seedLabel: b.seedLabel,
       difficulty: b.aiDifficulty || 'normal',
+      keyMoment: b.keyMoment || null,
+      optionalCompleted: scenario?.campaignLevel === 1
+        ? Boolean(b.tauntKnightRedirected)
+        : scenario?.campaignLevel === 2
+          ? Boolean(b.commandKnightTriggered)
+          : false,
       sideStats,
       mvpUnit,
       units: sortedByMvp
@@ -5836,8 +5892,11 @@
     state.lastMatchSummary = summary;
 
     addLog(`🏁 战斗结束：${titleMap[winner]}`, 'system');
-    if (typeof window !== 'undefined' && window.DemoShell && typeof window.DemoShell.onArenaMatchFinished === 'function') {
-      window.DemoShell.onArenaMatchFinished(summary, state.activeScenario);
+    if (!b.recordedResult) {
+      b.recordedResult = true;
+      if (typeof window !== 'undefined' && window.DemoShell && typeof window.DemoShell.onArenaMatchFinished === 'function') {
+        window.DemoShell.onArenaMatchFinished(summary, scenario);
+      }
     }
     openModalWithFocus($('victoryModal'), $('btnRematch'));
   }
@@ -7036,6 +7095,9 @@
         spells: [...(state.draftSpells[side === 'red' ? 'red' : 'blue'] || [])]
       }),
       clearScenario: clearArenaScenario,
+      resetToDraft: resetToDraftImmediate,
+      getActiveScenario: () => (state.battle && state.battle.scenario) || state.activeScenario || null,
+      hasActiveBattle: () => Boolean(state.screen === 'battle' && state.battle && state.battle.stage !== 'finished'),
       getLastSummary: () => state.lastMatchSummary,
       isFinished: () => Boolean(state.battle && state.battle.stage === 'finished')
     };

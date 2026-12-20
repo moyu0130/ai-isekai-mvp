@@ -37,6 +37,9 @@
     pendingSpellKey: null,
     mountPickMode: null, // mountFlagId
     showConfig: false,
+    shopExpanded: false,
+    idleRounds: 0,
+    userInteracted: false,
     activeCampaign: null,
     recordedFinish: false,
     replaySpeed: 1, // 1 = 550ms, 2 = 260ms, 0 = instant
@@ -143,6 +146,8 @@
     resetReplayState();
     ui.activeCampaign = null;
     ui.recordedFinish = false;
+    ui.idleRounds = 0;
+    ui.shopExpanded = false;
     const cfg = customCfg ? { ...ui.configDraft, ...customCfg } : { ...ui.configDraft };
     if (customCfg && customCfg.aiDifficulty) ui.configDraft.aiDifficulty = customCfg.aiDifficulty;
     if (customCfg && customCfg.mode) ui.configDraft.mode = customCfg.mode;
@@ -167,8 +172,11 @@
     if (!levelCfg || !window.DemoCampaign) return false;
     resetReplayState();
     ui.activeMode = 'sandbox';
+    ui.userInteracted = true;
     ui.activeCampaign = levelCfg;
     ui.recordedFinish = false;
+    ui.idleRounds = 0;
+    ui.shopExpanded = false;
     ui.viewerSide = 'blue';
     ui.pendingSpellKey = null;
     ui.mountPickMode = null;
@@ -183,6 +191,9 @@
     $('phaseTracker')?.classList.add('hidden');
 
     const res = window.DemoCampaign.setupSandboxCampaignGame(Eng, levelCfg);
+    res.game.campaign = { ...levelCfg, runtimeHint: res.runtimeHint || levelCfg.hint };
+    res.game.recordedFinish = false;
+    ui.activeCampaign = res.game.campaign;
     ui.game = res.game;
     ui.selectedFlagId = res.primaryFlagId;
     ui.selectedNodeId = res.focusNodeId || 'M5';
@@ -238,7 +249,12 @@
   }
 
   function startTutorialScenario() {
+    if (ui.activeCampaign && ui.game && ui.game.stage !== 'finished' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const ok = window.confirm('进入独立的「3 旗精简教学局」将离开当前战役且不会推进通关进度，确定继续吗？');
+      if (!ok) return false;
+    }
     ui.activeMode = 'sandbox';
+    ui.userInteracted = true;
     $('btnSwitchSandbox')?.classList.add('active');
     $('btnSwitchArena')?.classList.remove('active');
     $('sandboxApp')?.classList.remove('hidden');
@@ -760,7 +776,18 @@
       !window.TutorialGuide.isBannerDismissed() &&
       !window.TutorialGuide.isOpen()
     );
-    const tutorialBannerHtml = showTutBanner ? `
+    const tutorialBannerHtml = showTutBanner ? (ui.activeCampaign ? `
+      <div class="tutorial-banner" id="sbTutorialBanner">
+        <div class="tutorial-banner-text">
+          <strong>💡 需要操作讲解？</strong>
+          <span>当前正在进行教学战役，不会替换你的关卡进度。可随时打开「讲解当前局」逐步熟悉操作。</span>
+        </div>
+        <div class="sandbox-hud-group">
+          <button type="button" class="btn btn-primary btn-xs" id="sbBannerStartGuide">💡 讲解当前局</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="sbBannerDismiss">✕ 不再提示</button>
+        </div>
+      </div>
+    ` : `
       <div class="tutorial-banner" id="sbTutorialBanner">
         <div class="tutorial-banner-text">
           <strong>🎓 第一次上手觉得规则有点复杂？</strong>
@@ -772,14 +799,15 @@
           <button type="button" class="btn btn-ghost btn-xs" id="sbBannerDismiss">✕ 不再提示</button>
         </div>
       </div>
-    ` : '';
+    `) : '';
 
     const campaignBannerHtml = ui.activeCampaign ? `
       <div class="campaign-banner" id="sbCampaignBanner">
         <div class="campaign-banner-info">
           <strong>📖 ${ui.activeCampaign.title}</strong>
           <span>${ui.activeCampaign.objective}</span>
-          ${ui.activeCampaign.hint ? `<small>💡 ${ui.activeCampaign.hint}</small>` : ''}
+          ${ui.activeCampaign.optionalGoal ? `<span style="color:#fcd34d">⭐ 可选挑战：${ui.activeCampaign.optionalGoal}</span>` : ''}
+          ${(ui.activeCampaign.runtimeHint || ui.activeCampaign.hint) ? `<small>💡 ${ui.activeCampaign.runtimeHint || ui.activeCampaign.hint}</small>` : ''}
         </div>
         <div class="campaign-banner-actions">
           <button type="button" class="btn btn-outline btn-xs" id="sbBtnRestartCampaign">↺ 重开本关</button>
@@ -833,6 +861,17 @@
           ${unitPortraitHtml(u.templateKey, u.avatar, 'xs', u.side === 'red' ? 'goblin' : 'human')} <span><strong>${u.name}</strong>：输出 ${u.dmgDealt} · 击杀 ${u.kills} ${u.alive ? '（存活）' : '（阵亡）'}</span>
         </div>
       `).join('');
+      const campNow = g.campaign || ui.activeCampaign;
+      const optBadgeHtml = (campNow && g.winner === 'blue')
+        ? (campNow.id === 3
+            ? `<div class="sb-mvp-strip" style="background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.45)">${summary.capturedNodes?.blueMines > 0 ? '⭐ 可选挑战达成：已抢占普通矿场滚起圣水！' : '☆ 可选挑战未达成：下次可先抢占 M5 普通矿场。'}</div>`
+            : campNow.id === 4
+              ? `<div class="sb-mvp-strip" style="background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.45)">${summary.capturedNodes?.blueTower ? '⭐ 可选挑战达成：已控制 M5 哨塔获胜！' : '☆ 可选挑战未达成：绕路直推同样有效，下次可尝试抢占 M5 哨塔。'}</div>`
+              : '')
+        : '';
+      const keyMomentHtml = summary.keyMoment
+        ? `<div class="sb-mvp-strip" style="background:rgba(248,113,113,0.12);border-color:rgba(248,113,113,0.4)">⚡ 关键转折：${summary.keyMoment}</div>`
+        : '';
       victoryBanner = `
         <div class="sb-card sb-summary-card" id="sbMatchSummary">
           <div class="sb-section-head">
@@ -847,6 +886,8 @@
             <div class="sb-summary-kpi">总伤害（蓝/红）<strong>${summary.sideStats.blue.dmgDealt} / ${summary.sideStats.red.dmgDealt}</strong></div>
             <div class="sb-summary-kpi">总击杀（蓝/红）<strong>${summary.sideStats.blue.kills} / ${summary.sideStats.red.kills}</strong></div>
           </div>
+          ${keyMomentHtml}
+          ${optBadgeHtml}
           ${summary.mvpUnit ? `<div class="sb-mvp-strip">🏅 本场 MVP：<strong>${summary.mvpUnit.avatar} ${summary.mvpUnit.name}</strong>（输出 ${summary.mvpUnit.dmgDealt} · 击杀 ${summary.mvpUnit.kills}）</div>` : ''}
           ${topUnitsHtml ? `<div class="sb-unit-table">${topUnitsHtml}</div>` : ''}
           <div class="sb-summary-actions">
@@ -860,6 +901,17 @@
       `;
     }
 
+    const orderedCount = myFlags.filter((f) => {
+      const ord = g.orders[side].flags[f.id];
+      return ord && (ord.type === 'move' || ord.type === 'retreat');
+    }).length;
+    const selHost = selFlag ? Eng.getPrimaryUnit(selFlag) : null;
+    const selStatusTxt = selFlag && selHost ? `已选：${selHost.shortName} @ ${selFlag.nodeId}` : '未选小旗';
+    const idleHintHtml = (ui.idleRounds >= 2 && myFlags.length > 0 && g.stage !== 'finished')
+      ? `<div class="sb-idle-hint">💡 尚有可行动部队连续待命：请点击绿色节点下达行军，或使用圣水增援推进战局。</div>`
+      : '';
+    const shopAutoCollapsed = myElixir < 2 && !ui.shopExpanded;
+
     root.innerHTML = `
       ${hudHtml}
       ${campaignBannerHtml}
@@ -871,30 +923,38 @@
           <div class="sandbox-map-card ${isNight ? 'night-mode' : ''}">
             <div class="map-legend">
               <div class="map-legend-items">
-                <span>🟢 可达节点（角标为步数）</span>
-                <span>🟡 哨塔单向侦察</span>
-                <span>🔴 同格交战公开</span>
-                <span>⛏️ 普通矿场(2费×3次)</span>
-                <span>🗝️ 隐秘废矿(8费)</span>
-                <span>🗼 第15回合哨塔(侦察+5护盾)</span>
+                <span>🟢 可达节点</span>
+                <span>🟡 哨塔侦察</span>
+                <span>🔴 同格交战</span>
+                <span>⛏️ 矿场(2水×3)</span>
+                <span>🗝️ 废矿(8水)</span>
+                <span>🗼 哨塔(R15)</span>
               </div>
-              <div>当前视角：<strong>${side === 'blue' ? '🔵 蓝方统帅' : '🔴 红方统帅'}</strong></div>
+              <div>视角：<strong>${side === 'blue' ? '🔵 蓝方' : '🔴 红方'}</strong></div>
             </div>
             <div class="sandbox-svg-wrap" id="sbSvgWrap">
               ${buildSvgMapHtml(view)}
             </div>
+            <div class="sb-quick-bar" id="sbQuickBar">
+              <div class="sb-quick-status">
+                <span>${selStatusTxt}</span>
+                <span class="sb-quick-divider">·</span>
+                <span>已下令 <strong>${orderedCount}/${myFlags.length}</strong> 旗</span>
+              </div>
+              <div class="sandbox-hud-group">
+                ${spellBtnsHtml}
+                <button type="button" class="btn btn-primary btn-sm" id="sbBtnCommit" ${g.stage === 'finished' ? 'disabled' : ''}>
+                  ${g.config.mode === 'pvp' && side === 'blue' ? '🔒 锁定蓝方 → 红方' : '⚔️ 锁定指令并结算本回合'}
+                </button>
+              </div>
+            </div>
           </div>
           ${replayBarHtml}
+          ${idleHintHtml}
 
           <div class="sandbox-command-panel">
             <div class="sb-section-head">
               <h3>🚩 秘密调兵指令台（点击己方小旗后，再点击棋盘绿色节点下达「行军」或「脱战」）</h3>
-              <div class="sandbox-hud-group">
-                ${spellBtnsHtml}
-                <button type="button" class="btn btn-primary" id="sbBtnCommit" ${g.stage === 'finished' ? 'disabled' : ''}>
-                  ${g.config.mode === 'pvp' && side === 'blue' ? '🔒 锁定蓝方指令 → 交由红方' : '⚔️ 锁定指令并结算本回合'}
-                </button>
-              </div>
             </div>
             <div class="sb-flag-grid">
               ${flagCardsHtml || '<div class="sb-flag-meta">当前无存活小旗。</div>'}
@@ -913,8 +973,11 @@
           <div class="sb-card">
             <div class="sb-section-head">
               <h3>⛺ 大本营圣水兵营（余 ${myElixir} 圣水）</h3>
+              ${myElixir < 2 ? `<button type="button" class="btn btn-ghost btn-xs" id="sbBtnToggleShop">${shopAutoCollapsed ? '展开兵营' : '收起'}</button>` : ''}
             </div>
-            <div class="sb-shop-grid">${shopHtml}${spellShopHtml}</div>
+            ${shopAutoCollapsed
+              ? '<div style="font-size:12px;color:#94a3b8">当前圣水不足以购买增援，占领矿场或等待回收后可展开兵营。</div>'
+              : `<div class="sb-shop-grid">${shopHtml}${spellShopHtml}</div>`}
           </div>
 
           <div class="sb-card">
@@ -1031,6 +1094,7 @@
           const res = Eng.submitFlagOrder(g, side, flag.id, { type, path: reachable[nid] });
           if (!res.ok) Eng.addSandboxLog?.(g, `⚠️ ${res.reason}`, side);
           else {
+            ui.userInteracted = true;
             getAudio()?.playSfx?.('move');
             window.TutorialGuide?.notifyAction?.('move');
           }
@@ -1062,6 +1126,15 @@
         const f = Eng.getFlagById(g, fid);
         if (f) ui.selectedNodeId = f.nodeId;
         renderSandbox();
+        // 窄屏下点选小旗自动将该小旗节点滚入棋盘可视区
+        if (f && window.SandboxMap?.NODES?.[f.nodeId]) {
+          const wrap = root.querySelector('#sbSvgWrap');
+          const nodeObj = window.SandboxMap.NODES[f.nodeId];
+          if (wrap && wrap.scrollWidth > wrap.clientWidth) {
+            const targetX = (nodeObj.x / 1120) * wrap.scrollWidth - wrap.clientWidth / 2;
+            wrap.scrollTo?.({ left: Math.max(0, targetX), behavior: 'smooth' });
+          }
+        }
       });
     });
 
@@ -1109,6 +1182,7 @@
       btn.addEventListener('click', () => {
         const res = Eng.buyUnit(g, side, btn.dataset.key);
         if (res.ok) {
+          ui.userInteracted = true;
           getAudio()?.playSfx?.('mine');
           ui.selectedFlagId = res.flag.id;
         }
@@ -1123,6 +1197,10 @@
       });
     });
 
+    root.querySelector('#sbBtnToggleShop')?.addEventListener('click', () => {
+      ui.shopExpanded = !ui.shopExpanded;
+      renderSandbox();
+    });
     root.querySelector('#sbBtnCommit')?.addEventListener('click', () => {
       if (g.stage === 'finished') return;
       if (g.config.mode === 'pvp' && g.stage === 'planning_blue') {
@@ -1133,9 +1211,21 @@
         return;
       }
 
+      const blueFlagsNow = Eng.getPlayerFlags(g, 'blue');
+      const hadBlueMoveOrder = blueFlagsNow.some((f) => {
+        const ord = g.orders.blue.flags[f.id];
+        return ord && (ord.type === 'move' || ord.type === 'retreat');
+      });
+      if (!hadBlueMoveOrder && blueFlagsNow.length > 0 && g.config.mode === 'pve') {
+        ui.idleRounds = (ui.idleRounds || 0) + 1;
+      } else {
+        ui.idleRounds = 0;
+      }
+
       if (g.config.mode === 'pve') {
         Eng.generateSandboxAiOrders(g, 'red');
       }
+      ui.userInteracted = true;
       Eng.resolveRound(g);
       getAudio()?.playSfx?.('lock');
       const visibleEvents = Eng.getVisibleRoundEvents ? Eng.getVisibleRoundEvents(g, 'blue') : [];
@@ -1148,10 +1238,11 @@
         Eng.startNextRound(g);
         getAudio()?.syncSandboxTheme?.(g);
         window.DemoShell?.updateAudioUi?.();
-      } else if (!ui.recordedFinish) {
+      } else if (!g.recordedFinish) {
+        g.recordedFinish = true;
         ui.recordedFinish = true;
         const summary = Eng.getMatchSummary(g);
-        window.DemoShell?.onSandboxMatchFinished?.(summary, ui.activeCampaign);
+        window.DemoShell?.onSandboxMatchFinished?.(summary, g.campaign || ui.activeCampaign);
       }
       const nextFlags = Eng.getPlayerFlags(g, 'blue');
       if (!ui.selectedFlagId || !Eng.getFlagById(g, ui.selectedFlagId)?.members.some((m) => m.alive)) {
@@ -1165,6 +1256,7 @@
   window.SandboxUIController = {
     startNewGame: (cfgPatch = {}) => {
       ui.activeMode = 'sandbox';
+      ui.userInteracted = true;
       $('btnSwitchSandbox')?.classList.add('active');
       $('btnSwitchArena')?.classList.remove('active');
       $('sandboxApp')?.classList.remove('hidden');
@@ -1175,6 +1267,8 @@
     },
     startCampaignLevel,
     startTutorialScenario,
+    hasActiveGame: () => Boolean(ui.game && ui.game.stage !== 'finished' && (ui.userInteracted || ui.game.round > 1 || ui.activeCampaign)),
+    getActiveCampaign: () => (ui.game && ui.game.campaign) || ui.activeCampaign || null,
     getActiveMode: () => ui.activeMode,
     getGame: () => ui.game,
     switchTopMode

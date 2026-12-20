@@ -160,6 +160,11 @@
       events: [],
       lastRoundEvents: [],
       mineElixirEarned: { blue: 0, red: 0 },
+      firstSiegeRound: { blue: null, red: null },
+      capturedNodes: { blueMines: 0, redMines: 0, blueTower: false, redTower: false },
+      keyMoment: null,
+      campaign: null,
+      recordedFinish: false,
       unitRegistry: [],
       logs: []
     };
@@ -1363,6 +1368,13 @@
     }
     if (actor && dmg > 0) {
       actor.stats.dmgDealt += dmg;
+      const attackerSide = actorFlag ? actorFlag.side : actor.side;
+      if (game.firstSiegeRound && (attackerSide === 'blue' || attackerSide === 'red') && game.firstSiegeRound[attackerSide] === null) {
+        game.firstSiegeRound[attackerSide] = game.round;
+        if (!game.keyMoment) {
+          game.keyMoment = `第 ${game.round} 回合，${actor.name} 率先攻入${baseSide === 'blue' ? '蓝方' : '红方'}大本营（${base.nodeId}）！`;
+        }
+      }
     }
     const siegeText = `🏰 ${actor.name} 攻击 ${baseSide === 'blue' ? '人类' : '哥布林'}大本营 ${base.nodeId}，造成 ${dmg} 伤害（剩余 ${base.hp}）！`;
     addSandboxLog(game, siegeText, 'all', nodeId, 'combat');
@@ -2066,6 +2078,9 @@
           if (game.mineElixirEarned && (side === 'blue' || side === 'red')) {
             game.mineElixirEarned[side] += 2;
           }
+          if (game.capturedNodes && (side === 'blue' || side === 'red')) {
+            game.capturedNodes[side === 'blue' ? 'blueMines' : 'redMines'] += 1;
+          }
           provisionalMineClaims.push({ mineId: m.id, side, amount: 2 });
           const mineText = `⛏️ ${side === 'blue' ? '蓝方' : '红方'}独自抵达新矿场(${m.nodeId}) 记入待确认 +2 圣水（剩余 ${m.remainingPayouts} 次）。`;
           addSandboxLog(game, mineText, 'all', m.nodeId, 'quest');
@@ -2599,9 +2614,11 @@
       const redHere = getFlagsAtNode(game, t.nodeId, 'red').length > 0;
       if (blueHere && !redHere && t.owner !== 'blue') {
         t.owner = 'blue';
+        if (game.capturedNodes) game.capturedNodes.blueTower = true;
         addSandboxLog(game, `🗼 蓝方控制了哨塔(${t.nodeId})，获得单向侦察与塔盾庇护！`, 'all', t.nodeId, 'quest');
       } else if (redHere && !blueHere && t.owner !== 'red') {
         t.owner = 'red';
+        if (game.capturedNodes) game.capturedNodes.redTower = true;
         addSandboxLog(game, `🗼 红方控制了哨塔(${t.nodeId})，获得单向侦察与塔盾庇护！`, 'all', t.nodeId, 'quest');
       }
     });
@@ -3074,10 +3091,15 @@
     });
     const mvpUnit = sortedUnits.length > 0 ? sortedUnits[0] : null;
 
+    const isFinished = game.stage === 'finished';
+    const resolvedWinner = isFinished ? (game.winner || 'draw') : null;
+    const status = !isFinished ? 'unfinished' : resolvedWinner === 'draw' ? 'draw' : 'finished';
+
     return {
       mode: 'sandbox',
-      winner: game.winner || 'draw',
-      victoryReason: game.victoryReason || '',
+      status,
+      winner: resolvedWinner,
+      victoryReason: isFinished ? (game.victoryReason || '') : '',
       rounds: game.round,
       seed: game.seedNum,
       seedLabel: game.seedLabel,
@@ -3091,6 +3113,9 @@
         blue: game.mineElixirEarned?.blue || 0,
         red: game.mineElixirEarned?.red || 0
       },
+      firstSiegeRound: game.firstSiegeRound || { blue: null, red: null },
+      capturedNodes: game.capturedNodes || { blueMines: 0, redMines: 0, blueTower: false, redTower: false },
+      keyMoment: game.keyMoment || null,
       sideStats,
       mvpUnit,
       units: sortedUnits

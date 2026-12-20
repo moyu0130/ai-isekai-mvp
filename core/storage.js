@@ -178,6 +178,13 @@
     save.stats.byMode[mode][outcome] += 1;
     save.stats.byDifficulty[diff][outcome] += 1;
 
+    const seedNum = entry.seed !== null && entry.seed !== undefined ? Number(entry.seed) : null;
+    const seedLabel = entry.seedLabel
+      ? String(entry.seedLabel).replace(/^#/, '').toUpperCase()
+      : (seedNum !== null && Number.isFinite(seedNum)
+        ? (seedNum >>> 0).toString(16).toUpperCase().padStart(6, '0')
+        : null);
+
     save.recentMatches.unshift({
       id: `match_${Date.now()}_${save.stats.totalMatches}`,
       timestamp: Date.now(),
@@ -187,7 +194,8 @@
       winner: entry.winner || 'draw',
       outcome: outcome === 'wins' ? 'win' : outcome === 'losses' ? 'loss' : 'draw',
       rounds: Math.max(1, Number(entry.rounds) || 1),
-      seed: entry.seed ?? null,
+      seed: seedNum,
+      seedLabel,
       reason: String(entry.reason || '')
     });
     save.recentMatches = save.recentMatches.slice(0, MAX_RECENT_MATCHES);

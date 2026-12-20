@@ -5,6 +5,16 @@
 
 ---
 
+## [未发布 / v1.0.1 评测报告 P0 & P1 修复] - 2026-12-20
+
+- **P0-1 战役身份绑定与主菜单分流（[`game.js`](game.js) / [`sandbox-ui.js`](sandbox-ui.js) / [`demo-shell.js`](demo-shell.js)）**：对局创建时冻结 `scenario` / `campaign` 与单次记账标记，避免中途切菜单丢失通关解锁；跟踪 `userInteracted` 防止新档误显「继续当前沙盘」，突出「开始第 1 关」；从菜单进入自由模式时若存在未完成战役先二次确认。
+- **P0-2 战役内引导防误退（[`sandbox-ui.js`](sandbox-ui.js) / [`tutorial.js`](tutorial.js)）**：战役内隐藏「3 旗精简教学局」并替换为「讲解当前局」，`startTutorialScenario` 增加离开战役二次确认。
+- **P1 教学、配置、种子与复盘校准（[`core/campaign.js`](core/campaign.js) / [`core/storage.js`](core/storage.js) / [`sandbox-engine.js`](sandbox-engine.js) / [`game.js`](game.js) / [`index.html`](index.html) / [`tests/ai-full-eval.js`](tests/ai-full-eval.js)）**：`智能补全` → `⚡ 补全普攻`；第 1 关首败输出分析与破局示范、第 2 关 `[指挥插入·耗1攻速]` 与可选挑战、第 3/4 关胜利条件与可选挑战拆分；修正第 4 关第 14 回合黑夜文案及红方法术清单 `['holy_talisman']`，初始化增加 `assertOk`；`getMatchSummary` 未完局返回 `status: 'unfinished', winner: null`；`startBattle(opts)` 支持固定种子且 `ai-full-eval.js` 强校验；战绩种子统一 `#XXXXXX` 并加手动复制兜底。
+- **P1 多视口与操作栏（[`demo-shell.css`](demo-shell.css) / [`sandbox-ui.js`](sandbox-ui.js)）**：`390×844` 零整页横向溢出且点选小旗自动滚动居中；`844×390` 横屏取消吸底遮挡；`1280×720` 新增 `#sbQuickBar`（`#sbBtnCommit` 底边 `626.09px`）；圣水 `< 2` 自动折叠兵营；连续待命 ≥ 2 回合显示推进提示；主菜单记忆难度并默认推荐 `easy` 且显示强度说明。
+- **验证**：`sw.js` 升至 `ai-isekai-shell-v1.4.1-hotfix`；8 套测试（含扩展后的 [`tests/demo-m4.test.js`](tests/demo-m4.test.js)）合计 **79/79 通过**；三视口浏览器实测零报错、零 404。
+
+---
+
 ## [v1.0.0 Demo 正式版 / 里程碑 M4 发布收口] - 2026-12-20
 
 - **版本标识与 PWA 定稿**：[`demo-shell.js`](demo-shell.js) / [`index.html`](index.html) 统一标识为 **`DEMO v1.0 正式版`**；[`sw.js`](sw.js) 缓存升级为 `ai-isekai-shell-v1.4.0-demo`。

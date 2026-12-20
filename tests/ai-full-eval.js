@@ -328,7 +328,12 @@ async function runArenaSuite() {
           state.draftSpells.blue = [...m.bs];
           state.draftSpells.red = [...m.rs];
           const rngRef = { v: 1009 + seed * 97 + st.length * 31 };
-          await app.drainModals(app.hook.startBattle({ seed: seed * 17 }));
+          const expectedSeed = seed * 17;
+          const expectedLabel = (expectedSeed >>> 0).toString(16).toUpperCase().padStart(6, '0');
+          await app.drainModals(app.hook.startBattle({ seed: expectedSeed }));
+          if (state.battle.seedLabel !== expectedLabel) {
+            throw new Error(`Arena seed mismatch: expected #${expectedLabel}, got #${state.battle.seedLabel}`);
+          }
           let guard = 0;
           while (state.battle && state.battle.stage !== 'finished' && guard < 120) {
             guard++;
@@ -340,7 +345,7 @@ async function runArenaSuite() {
             }
           }
           tot++;
-          if (state.battle && state.battle.winner === 'red') w++;
+          if (state.battle && state.battle.stage === 'finished' && state.battle.winner === 'red') w++;
         }
       }
       tw += w;

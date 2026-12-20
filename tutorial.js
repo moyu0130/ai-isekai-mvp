@@ -221,8 +221,14 @@
       ? `<div class="tut-task ${taskDone ? 'completed' : ''}">${taskDone ? '✅ 已完成本步实操！可继续下一步' : `🎯 ${step.taskLabel}`}</div>`
       : '';
 
+    const inCampaign = Boolean(
+      typeof window !== 'undefined' &&
+      window.SandboxUIController?.getActiveCampaign?.()
+    );
     const demoBtnHtml = step.offerDemoBtn && state.mode === 'sandbox'
-      ? `<button type="button" class="btn btn-outline btn-xs" id="tutBtnDemoScenario">🎮 加载 3 旗精简教学局</button>`
+      ? (inCampaign
+          ? '<span style="font-size:11px;color:#fde68a">当前已在教学战役中，请直接操作本局</span>'
+          : '<button type="button" class="btn btn-outline btn-xs" id="tutBtnDemoScenario">🎮 加载 3 旗精简教学局</button>')
       : '';
 
     dock.innerHTML = `
