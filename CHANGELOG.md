@@ -5,6 +5,34 @@
 
 ---
 
+## [未发布 / Demo M3+ 动态多声部配乐与全景战棋棋盘] - 2026-12-20
+
+- **动态战局多声部配乐系统（[`core/audio.js`](core/audio.js) / [`demo-shell.js`](demo-shell.js) / [`game.js`](game.js) / [`sandbox-ui.js`](sandbox-ui.js)）**：
+  - 配备 5 种乐器音色（竖琴、鲁特、双失谐弦乐铺底、颤音长笛、扫频铜管号角、定音鼓/军鼓）及柔和低通 + 立体回响延迟总线；
+  - 新增 5 首完整主题乐谱（`title` 异界序曲、`explore_day` 白昼行军、`skirmish` 锋芒交锋、`night_stealth` 暗夜迷雾、`climax` 终焉决战），内置 `resolveSandboxBgmTheme` / `resolveArenaBgmTheme` 随战局动态切曲；
+  - 音频浮窗新增单行 6 胶囊（`⚡ 自动` + 5 首试听锁定），修复切换曲目时的文案滞后问题。
+- **全景奇幻战图 × 多层立体建筑化棋盘（[`core/assets.js`](core/assets.js) / [`sandbox-ui.js`](sandbox-ui.js) / [`sandbox.css`](sandbox.css) / `assets/maps/`）**：
+  - 生成俯视角三线战图 `board-day.webp`（116.3 KB）并派生像素对齐月夜烽火版 `board-night.webp`（44.5 KB），全部 14 项美术资源总计仅 **320.0 KB**；
+  - 重构 SVG 为多层建筑化棋盘：四角鎏金折角与罗盘玫瑰、三路地形描边铭牌、立体双层石砖主路/古铜虚线岔道、八边形双层要塞（内置实时基地 HP 圆弧条）、`M5` 十字星石台、菱形符文岔路（`Y1–Y4` 右置标签与左置徽章防碰撞）及胶囊矿塔徽章。
+- **PWA 与验证**：`sw.js` 升级至 `ai-isekai-shell-v1.3.2-m3plus` 并收录两张地形底图；扩展 [`tests/demo-m3.test.js`](tests/demo-m3.test.js)；全部 7 套测试（**72/72**）通过，浏览器 `1280×720` 实机复查零报错、零 404。
+
+---
+
+## [未发布 / Demo M3 路线 A 美术与离线音效] - 2026-12-20
+
+按 [PRD v1.0.1](../AI异世界-完整Demo产品需求文档-PRD-v1.0.md) 交付 **M3（路线 A 奇幻手绘立绘 + 零依赖 Web Audio 音效与双主题 BGM + 昼夜战棋质感精修）**：
+
+- **12 张统一画风奇幻手绘立绘（`assets/portraits/*.webp`）**：覆盖 10 名角色（剑士、盾卫、魔法学徒、骑士、旗手、哥布林、哥布林萨满、座狼、丛林野猪、食人魔）与 2 张场外法术（神圣护符、隐形法术），统一深蓝暗金逆光厚涂风格，转换为 `256×256` WebP，总体积仅 **159.2 KB**。
+- **美术资源注册表（[`core/assets.js`](core/assets.js)）**：与 `core/templates.js` 键集合 100% 对齐，导出 `renderPortraitHtml`（暗金/阵营辉光框）与 `renderSvgTokenPortrait`（沙盘圆形裁切头像）。
+- **离线 Web Audio 音效与 BGM 引擎（[`core/audio.js`](core/audio.js)）**：零外部音频依赖，程序化合成 15 条战术 SFX（`click/select/move/lock/slash/heavy/shield/taunt/magic/lightning/heal/death/mine/victory/defeat`）与 2 首循环 BGM（`title_day` 白昼竖琴序曲 / `battle_night` 暗夜战棋鼓律），与 `DemoStorage` 静音与音量偏好同步并支持首次交互自动解锁。
+- **全界面与 PWA 整合**：
+  - [`index.html`](index.html) / [`demo-shell.css`](demo-shell.css) / [`demo-shell.js`](demo-shell.js)：顶栏新增音频控制浮窗（`#btnAudioPanel` / `#audioPopover`），优化昼夜棋盘渐变光晕与 `1280×720` 紧凑布局，档案图鉴接入立绘；
+  - [`game.js`](game.js) / [`sandbox-ui.js`](sandbox-ui.js)：选人池、法术卡、战场头像、沙盘 SVG 节点圆形立绘徽章、指令卡、兵营商店与战后单位榜全面接入实绘立绘与音效触发（保留 Node 测试无 DOM/无 AudioContext 安全降级）；
+  - [`sw.js`](sw.js)：缓存升级为 `ai-isekai-shell-v1.3.0-m3`，登记 `core/assets.js`、`core/audio.js` 及全部 12 张立绘。
+- **自动化验证**：新增 [`tests/demo-m3.test.js`](tests/demo-m3.test.js)（**4/4**）；全部 13 个 JS 文件通过 `node --check`，7 套测试（`core-m1` **3/3**、`demo-m2` **5/5**、`demo-m3` **4/4**、`ai` **14/14**、`sandbox` **21/21**、`rules` **21/21**、`tutorial` **4/4**）合计 **72/72 通过**。
+
+---
+
 ## [未发布 / Demo M2 完整游戏闭环] - 2026-12-20
 
 按 [PRD v1.0.1](../AI异世界-完整Demo产品需求文档-PRD-v1.0.md) 交付 **M2（标题页主菜单与游戏壳 + 4 关渐进式教学战役 + 战后数据复盘 + 沙盘回合演播抽屉 + 图鉴与战绩档案）**：

@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'ai-isekai-shell-v1.2.0-m2';
+const CACHE_NAME = 'ai-isekai-shell-v1.3.2-m3plus';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,12 +14,28 @@ const APP_SHELL = [
   './core/templates.js',
   './core/storage.js',
   './core/campaign.js',
+  './core/assets.js',
+  './core/audio.js',
   './game.js',
   './sandbox-map.js',
   './sandbox-engine.js',
   './tutorial.js',
   './sandbox-ui.js',
-  './demo-shell.js'
+  './demo-shell.js',
+  './assets/maps/board-day.webp',
+  './assets/maps/board-night.webp',
+  './assets/portraits/swordsman.webp',
+  './assets/portraits/shieldbearer.webp',
+  './assets/portraits/mage_apprentice.webp',
+  './assets/portraits/knight.webp',
+  './assets/portraits/flagbearer.webp',
+  './assets/portraits/goblin.webp',
+  './assets/portraits/goblin_shaman.webp',
+  './assets/portraits/wolf.webp',
+  './assets/portraits/jungle_boar.webp',
+  './assets/portraits/ogre.webp',
+  './assets/portraits/holy_talisman.webp',
+  './assets/portraits/invisibility_spell.webp'
 ];
 
 self.addEventListener('install', (event) => {

@@ -140,7 +140,7 @@ test('index.html 与 sw.js 已同步注册全部 M2 新增资源', () => {
   ['demo-shell.css', 'core/campaign.js', 'demo-shell.js', 'btnOpenTitle', 'arenaCampaignBanner', 'btnArenaExportReport', 'btnArenaNextCampaign', 'btnArenaBackTitle'].forEach((tok) => {
     assert.ok(html.includes(tok), `index.html 缺少 ${tok}`);
   });
-  ['ai-isekai-shell-v1.2.0-m2', './demo-shell.css', './core/campaign.js', './demo-shell.js'].forEach((tok) => {
+  ['ai-isekai-shell-v1.', './demo-shell.css', './core/campaign.js', './demo-shell.js'].forEach((tok) => {
     assert.ok(sw.includes(tok), `sw.js 缺少 ${tok}`);
   });
 });

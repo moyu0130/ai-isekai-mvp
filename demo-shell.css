@@ -12,9 +12,9 @@
     radial-gradient(circle at 82% 78%, rgba(56, 189, 248, 0.14), transparent 46%),
     linear-gradient(160deg, #0b101d 0%, #111829 52%, #0c1220 100%);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 24px 16px;
+  padding: 20px 16px;
   overflow-y: auto;
 }
 
@@ -24,6 +24,7 @@
 
 .demo-title-card {
   width: min(1040px, 100%);
+  margin: auto 0;
   background: rgba(15, 23, 42, 0.88);
   border: 1.5px solid rgba(226, 184, 87, 0.55);
   border-radius: 18px;
@@ -343,6 +344,10 @@
 /* =========================================================
    档案弹窗（图鉴 / 战绩历史 / 自定义阵容）
    ========================================================= */
+#archiveModal {
+  z-index: 1050;
+}
+
 .archive-card {
   width: min(860px, 95vw);
   max-height: 86vh;
@@ -665,3 +670,212 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* =========================================================
+   M3：路线 A 奇幻手绘立绘框、昼夜战棋质感与音频控制浮窗
+   ========================================================= */
+.portrait-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1.5px solid rgba(226, 184, 87, 0.62);
+  background: #0f172a;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.portrait-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.portrait-frame.portrait-xs { width: 22px; height: 22px; border-radius: 6px; border-width: 1px; }
+.portrait-frame.portrait-sm { width: 30px; height: 30px; border-radius: 7px; }
+.portrait-frame.portrait-md { width: 44px; height: 44px; border-radius: 10px; }
+.portrait-frame.portrait-lg { width: 58px; height: 58px; border-radius: 12px; border-width: 2px; }
+
+.portrait-frame.faction-human {
+  border-color: rgba(96, 165, 250, 0.8);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35), inset 0 0 0 1px rgba(226, 184, 87, 0.35);
+}
+
+.portrait-frame.faction-goblin {
+  border-color: rgba(248, 113, 113, 0.8);
+  box-shadow: 0 2px 10px rgba(220, 38, 38, 0.3), inset 0 0 0 1px rgba(226, 184, 87, 0.3);
+}
+
+.portrait-frame.faction-spell {
+  border-color: rgba(247, 215, 128, 0.88);
+  box-shadow: 0 2px 12px rgba(226, 184, 87, 0.36);
+}
+
+.unit-avatar:has(.portrait-frame) {
+  padding: 0;
+  background: transparent;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.template-name-wrap,
+.sb-shop-label,
+.sb-flag-title-wrap,
+.codex-title-wrap,
+.sb-unit-stat-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.spell-card-head-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 经典竞技场法术卡窄屏自适应（防竖排换行与底部裁切） */
+.spell-card {
+  height: auto;
+  overflow: visible;
+}
+
+.spell-card-top {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.spell-card-desc {
+  overflow: visible;
+  display: block;
+  -webkit-line-clamp: unset;
+  line-height: 1.45;
+}
+
+/* 沙盘昼/夜战棋质感增强 */
+.sandbox-map-card {
+  background:
+    radial-gradient(circle at 18% 25%, rgba(226, 184, 87, 0.12), transparent 52%),
+    radial-gradient(circle at 82% 72%, rgba(56, 189, 248, 0.1), transparent 50%),
+    linear-gradient(160deg, rgba(17, 26, 46, 0.96), rgba(11, 18, 34, 0.98));
+  border: 1.5px solid rgba(226, 184, 87, 0.42);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(247, 215, 128, 0.16);
+}
+
+.sandbox-map-card.night-mode {
+  background:
+    radial-gradient(circle at 50% 38%, rgba(129, 140, 248, 0.16), transparent 52%),
+    radial-gradient(circle at 18% 80%, rgba(15, 23, 42, 0.9), transparent 55%),
+    linear-gradient(165deg, rgba(8, 11, 24, 0.98), rgba(15, 14, 32, 0.98));
+  border-color: rgba(129, 140, 248, 0.48);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65), inset 0 0 28px rgba(99, 102, 241, 0.12);
+}
+
+/* 音频控制浮窗 */
+.audio-control-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.audio-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 316px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1.5px solid rgba(226, 184, 87, 0.55);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  z-index: 980;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+.audio-track-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.audio-track-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.78);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.audio-track-pill.active {
+  border-color: #f7d780;
+  background: rgba(226, 184, 87, 0.24);
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.audio-popover.hidden {
+  display: none;
+}
+
+.audio-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  color: #f8e3a3;
+}
+
+.audio-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audio-slider-label {
+  display: flex;
+  justify-content: space-between;
+  color: #cbd5e1;
+  font-size: 11.5px;
+}
+
+.audio-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: #e2b857;
+}
+
+.audio-theme-note {
+  font-size: 11px;
+  color: #94a3b8;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  padding-top: 6px;
+}
+
+/* 1280x720 紧凑视口保护 */
+@media (max-width: 1320px) {
+  .top-bar {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .top-actions {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .brand-sub {
+    display: none;
+  }
+}
+

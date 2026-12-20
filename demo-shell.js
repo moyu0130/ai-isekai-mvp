@@ -15,6 +15,43 @@
     master: '大师'
   };
 
+  const PASSIVE_DESCS = {
+    swordsman: '每回合末若实际参战则基础攻击 +1。',
+    shieldbearer: '每次受击最终伤害 -1。',
+    mage_apprentice: '施放技能时 1/3 不耗攻速、1/3 正常、1/3 失效（保攻速耗次数）。',
+    knight: '己方同格仅剩自身时攻/攻速/移速各 +1，且命中回血 2（溢盾）。',
+    flagbearer: '存活时同格其余己方移速 +1，阵亡后保留至本轮末。',
+    goblin: '破血后下回合初使目标生命上限 -2、自身 +2（可叠加）。',
+    ogre: '回合末可吞食 1 名同场阵亡角色，获其 50% 上限（最多 +10）。',
+    wolf: '可搭载 1 名哥布林或萨满合体（骑手攻速降为 2，座狼承伤）。',
+    goblin_shaman: '首次参战公开标记敌方目标，目标阵亡下回合初召唤哥布林。',
+    jungle_boar: '受击伤害 -1；可搭载至多 2 名非坐骑队友合体（禁躲闪）。'
+  };
+
+  const SKILL_DESCS = {
+    basic_attack: '100% 攻击力单体伤害。',
+    block: '减免本轮下次受击伤害，至多抵消 300% 攻击力。',
+    heavy_strike: '300% 攻击力单体高伤。',
+    guard: '为己方单体叠加 200% 攻击力的永久护盾。',
+    taunt: '先制优先结算，对至多 2 名敌人造成 50% 伤害并强制改向锁定。',
+    magic_ball: '200% 伤害并使目标本回合移速 -2。',
+    mini_lightning: '下回合初高优先触发 400% 快照伤并使攻速 -2（目标已锁无视隐形）。',
+    wind_chaser: '本回合攻击移速更低的敌人时基础攻击 +2。',
+    pursuit: '300% 单体斩杀后随机 200% 追击，再斩杀 100% 追击。',
+    rally_all: '与单体助阵共用限次；令己方全体下一轮攻速 +1。',
+    rally_single: '与全体助阵共用限次；令目标本/下/下下回合各 +1 攻速。',
+    command: '令同格另一名有余攻速队友立即在旗手顺位额外行动一次。',
+    evade: '下一次受击闪避值提升至 2（骑乘中不可用）。',
+    assassinate: '200% 伤害，命中值 2 可穿透「躲闪」。',
+    ogre_smash: '300% 攻击力高额单体伤害。',
+    bloodthirst: '150% 伤害；若目标已残血则提升至 250%。',
+    charge: '下回合自身移速提升至 150%。',
+    curse_magic: '200% 伤害，本回合后续每次受击生命上限 -1（至多 4 层叠加）。',
+    chaos_magic: '100% 伤害，强迫目标下次行动随机普攻可见友军（含自身）。',
+    roast_pork_light: '与重制共用限次；自损 10% 上限生命为队友回 20% 野猪上限生命。',
+    roast_pork_heavy: '与轻制共用限次；自损 20% 上限生命为队友回 50% 野猪上限生命。'
+  };
+
   const shellState = {
     selectedDiff: 'normal',
     archiveTab: 'codex', // 'codex' | 'stats' | 'decks'
@@ -32,6 +69,22 @@
 
   function getTemplates() {
     return window.GameTemplates || null;
+  }
+
+  function getAssets() {
+    return window.GameAssets || null;
+  }
+
+  function getAudio() {
+    return window.DemoAudio || null;
+  }
+
+  function renderIconOrPortrait(key, fallback, size = 'sm') {
+    const assets = getAssets();
+    if (assets && typeof assets.renderPortraitHtml === 'function') {
+      return assets.renderPortraitHtml(key, { size, fallback });
+    }
+    return escapeHtml(fallback || '⚔');
   }
 
   function fmtWinRate(w, l, d) {
@@ -200,6 +253,7 @@
 
     overlay.querySelectorAll('.demo-campaign-card').forEach((btn) => {
       btn.addEventListener('click', () => {
+        getAudio()?.playSfx?.('click');
         const levelNum = Number(btn.dataset.level);
         launchCampaignLevel(levelNum);
       });
@@ -207,27 +261,32 @@
 
     overlay.querySelectorAll('.demo-diff-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
+        getAudio()?.playSfx?.('select');
         shellState.selectedDiff = btn.dataset.diff;
         renderTitleScreen();
       });
     });
 
     overlay.querySelector('#btnTitleEnterSandbox')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('lock');
       closeTitleScreen();
       window.SandboxUIController?.startNewGame?.({ aiDifficulty: shellState.selectedDiff });
     });
 
     overlay.querySelector('#btnTitleEnterArena')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('lock');
       closeTitleScreen();
       window.ArenaController?.clearScenario?.();
       window.SandboxUIController?.switchTopMode?.('arena');
     });
 
     overlay.querySelector('#btnTitleOpenArchive')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('click');
       openArchiveModal('codex');
     });
 
     overlay.querySelector('#btnTitleDismiss')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('click');
       closeTitleScreen();
     });
   }
@@ -235,6 +294,8 @@
   function openTitleScreen() {
     renderTitleScreen();
     $('demoTitleScreen')?.classList.remove('hidden');
+    getAudio()?.setBgmTheme?.('title');
+    updateAudioUi();
   }
 
   function closeTitleScreen() {
@@ -303,16 +364,19 @@
       const unitsHtml = unitEntries.map((u) => {
         const skillsHtml = (u.skills || []).map((sk) => {
           const tag = sk.isSkill ? '主动' : '普攻';
-          return `<li><strong>[${tag}] ${escapeHtml(sk.name)}</strong>：${escapeHtml(sk.desc || '')}</li>`;
+          const desc = sk.desc || SKILL_DESCS[sk.id] || '无额外效果。';
+          return `<li><strong>[${tag}] ${escapeHtml(sk.name)}</strong>：${escapeHtml(desc)}</li>`;
         }).join('');
+        const passiveText = u.passive || PASSIVE_DESCS[u.key] || '';
+        const passiveLabel = u.passiveName ? `被动「${u.passiveName}」` : '被动';
         return `
           <div class="codex-item">
             <div class="codex-head">
-              <span>${escapeHtml(u.avatar)} ${escapeHtml(u.name)}</span>
+              <span class="codex-title-wrap">${renderIconOrPortrait(u.key, u.avatar, 'md')} ${escapeHtml(u.name)}</span>
               <span>${u.cost} 费</span>
             </div>
             <div class="codex-stats">HP ${u.maxHp} · 攻 ${u.atk} · 攻速 ${u.maxAp} · 移速 ${u.spd} · 闪避 ${u.dodge}</div>
-            ${u.passive ? `<div style="color:#fde68a;font-size:11.5px">被动：${escapeHtml(u.passive)}</div>` : ''}
+            ${passiveText ? `<div style="color:#fde68a;font-size:11.5px">${escapeHtml(passiveLabel)}：${escapeHtml(passiveText)}</div>` : ''}
             <ul class="codex-skills">${skillsHtml}</ul>
           </div>
         `;
@@ -321,7 +385,7 @@
       const spellsHtml = spellEntries.map((sp) => `
         <div class="codex-item">
           <div class="codex-head">
-            <span>${escapeHtml(sp.avatar)} ${escapeHtml(sp.name)}</span>
+            <span class="codex-title-wrap">${renderIconOrPortrait(sp.key, sp.avatar, 'md')} ${escapeHtml(sp.name)}</span>
             <span>${sp.cost} 费 · 移速 ${sp.spd}</span>
           </div>
           <div style="color:#cbd5e1;font-size:11.5px">${escapeHtml(sp.desc || '')}</div>
@@ -507,6 +571,7 @@
   }
 
   function onSandboxMatchFinished(summary, campaignCfg) {
+    getAudio()?.playSfx?.(summary.winner === 'blue' ? 'victory' : 'defeat');
     const storage = getStorage();
     const isCampaign = Boolean(campaignCfg && campaignCfg.id);
     if (storage && (summary.gameMode === 'pve' || isCampaign)) {
@@ -526,6 +591,7 @@
   }
 
   function onArenaMatchFinished(summary, campaignCfg) {
+    getAudio()?.playSfx?.(summary.winner === 'blue' ? 'victory' : 'defeat');
     shellState.lastArenaSummary = summary;
     shellState.lastArenaCampaign = campaignCfg || null;
 
@@ -562,16 +628,112 @@
     }
   }
 
+  function updateAudioUi() {
+    const audio = getAudio();
+    if (!audio) return;
+    const p = audio.getPrefs();
+    const sfxPct = Math.round(p.sfxVolume * 100);
+    const bgmPct = Math.round(p.bgmVolume * 100);
+    const btnPanel = $('btnAudioPanel');
+    const btnMute = $('btnAudioMuteToggle');
+    const rngSfx = $('rngSfxVol');
+    const rngBgm = $('rngBgmVol');
+    const lblSfx = $('lblSfxVol');
+    const lblBgm = $('lblBgmVol');
+    const note = $('audioThemeNote');
+    const pillsWrap = $('audioTrackPills');
+
+    if (btnPanel) btnPanel.textContent = p.muted ? '🔇 静音' : '🔊 音效';
+    if (btnMute) btnMute.textContent = p.muted ? '🔊 恢复声音' : '🔇 一键静音';
+    if (rngSfx) rngSfx.value = String(sfxPct);
+    if (rngBgm) rngBgm.value = String(bgmPct);
+    if (lblSfx) lblSfx.textContent = `${sfxPct}%`;
+    if (lblBgm) lblBgm.textContent = `${bgmPct}%`;
+    if (note) {
+      const info = p.trackInfo || audio.getTrackInfo?.(p.theme);
+      const tLabel = info ? `${info.name}（${info.mood}）` : '待机（点击页面后激活）';
+      const modeTag = p.override && p.override !== 'auto' ? ' · 锁定试听' : ' · 自动切换';
+      note.textContent = `当前配乐：${tLabel}${info ? modeTag : ''}`;
+    }
+    if (pillsWrap && Array.isArray(audio.BGM_TRACKS)) {
+      const curOverride = p.override || 'auto';
+      const shortLabels = {
+        title: '序曲',
+        explore_day: '白昼',
+        skirmish: '交锋',
+        night_stealth: '暗夜',
+        climax: '决战'
+      };
+      const items = [
+        { key: 'auto', label: '⚡ 自动' },
+        ...audio.BGM_TRACKS.map((t) => ({ key: t.key, label: shortLabels[t.key] || t.name }))
+      ];
+      pillsWrap.innerHTML = items.map((it) => `
+        <button type="button" class="audio-track-pill ${curOverride === it.key ? 'active' : ''}" data-track="${it.key}">${it.label}</button>
+      `).join('');
+      pillsWrap.querySelectorAll('.audio-track-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          audio.unlock?.();
+          const key = btn.dataset.track;
+          audio.setManualTrackOverride?.(key);
+          if (key === 'auto') {
+            const activeMode = window.SandboxUIController?.getActiveMode?.();
+            const sbGame = window.SandboxUIController?.getGame?.();
+            if (activeMode === 'sandbox' && sbGame) {
+              audio.syncSandboxTheme?.(sbGame);
+            } else {
+              audio.setBgmTheme?.('title');
+            }
+          }
+          updateAudioUi();
+        });
+      });
+    }
+  }
+
   function bindShellButtons() {
-    $('btnOpenTitle')?.addEventListener('click', openTitleScreen);
+    $('btnOpenTitle')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('click');
+      openTitleScreen();
+    });
     $('btnArenaExportReport')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('click');
       const s = shellState.lastArenaSummary || window.ArenaController?.getLastSummary?.();
       exportMatchJson(s);
     });
     $('btnArenaBackTitle')?.addEventListener('click', () => {
+      getAudio()?.playSfx?.('click');
       $('victoryModal')?.classList.add('hidden');
       openTitleScreen();
     });
+
+    const pop = $('audioPopover');
+    $('btnAudioPanel')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      getAudio()?.unlock?.();
+      getAudio()?.playSfx?.('click');
+      pop?.classList.toggle('hidden');
+      updateAudioUi();
+    });
+    pop?.addEventListener('click', (e) => e.stopPropagation());
+    document.addEventListener('click', () => pop?.classList.add('hidden'));
+
+    $('btnAudioMuteToggle')?.addEventListener('click', () => {
+      getAudio()?.unlock?.();
+      getAudio()?.toggleMute?.();
+      updateAudioUi();
+    });
+    $('rngSfxVol')?.addEventListener('input', (e) => {
+      getAudio()?.unlock?.();
+      getAudio()?.updatePrefs?.({ sfxVolume: Number(e.target.value) / 100 });
+      updateAudioUi();
+    });
+    $('rngBgmVol')?.addEventListener('input', (e) => {
+      getAudio()?.unlock?.();
+      getAudio()?.updatePrefs?.({ bgmVolume: Number(e.target.value) / 100 });
+      updateAudioUi();
+    });
+    updateAudioUi();
   }
 
   function init() {
@@ -580,6 +742,9 @@
     const skipTitle = /[?&]notitle=1\b/.test(location.search || '');
     if (!skipTitle) {
       openTitleScreen();
+    } else {
+      getAudio()?.setBgmTheme?.('explore_day');
+      updateAudioUi();
     }
   }
 
@@ -591,7 +756,8 @@
     closeArchiveModal,
     exportMatchJson,
     onSandboxMatchFinished,
-    onArenaMatchFinished
+    onArenaMatchFinished,
+    updateAudioUi
   };
 
   if (document.readyState === 'loading') {

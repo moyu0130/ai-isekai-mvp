@@ -1311,9 +1311,12 @@
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `spell-card ${isOwned ? 'owned' : canAfford ? '' : 'unaffordable'}`;
+          const spIcon = (typeof window !== 'undefined' && window.GameAssets?.renderPortraitHtml)
+            ? window.GameAssets.renderPortraitHtml(sp.key, { size: 'sm', fallback: sp.avatar })
+            : sp.avatar;
           btn.innerHTML = `
             <div class="spell-card-top">
-              <span>${sp.avatar} ${sp.name}</span>
+              <span class="spell-card-head-wrap">${spIcon}<span>${sp.name}</span></span>
               <span>${isOwned ? '✓ 已购(点击退回)' : `${sp.cost} 费`}</span>
             </div>
             <div class="spell-card-meta">${sp.factionTag} · 💨 法术移速 ${sp.spd} · 整场 1 次</div>
@@ -1361,10 +1364,14 @@
             card.setAttribute('tabindex', canAfford ? '0' : '-1');
             card.setAttribute('aria-disabled', canAfford ? 'false' : 'true');
 
+            const tplIcon = (typeof window !== 'undefined' && window.GameAssets?.renderPortraitHtml)
+              ? window.GameAssets.renderPortraitHtml(tpl.key, { size: 'md', fallback: tpl.avatar, faction: tpl.factionKey })
+              : tpl.avatar;
             card.innerHTML = `
               <div class="template-top">
-                <div class="template-name">
-                  <span>${tpl.avatar} ${tpl.name}</span>
+                <div class="template-name template-name-wrap">
+                  ${tplIcon}
+                  <span>${tpl.name}</span>
                   <span class="template-tag ${tpl.factionKey === 'goblin' ? 'goblin' : ''}">${tpl.factionTag}</span>
                   <span class="template-role">${tpl.roleTag}</span>
                 </div>
@@ -1753,6 +1760,11 @@
         `⚔ 战斗开始！模式：${state.mode === 'pve' ? `人机 PvE（难度：${diffInfo.label}）` : '双人暗牌 PvP'}｜随机种子 #${seed.label}（取整：${roundingLabel()}）`,
         'system'
       );
+      if (typeof window !== 'undefined' && window.DemoAudio) {
+        window.DemoAudio.syncArenaTheme?.(state.battle);
+        window.DemoAudio.playSfx?.('lock');
+        window.DemoShell?.updateAudioUi?.();
+      }
 
       refreshPhaseInspireSnapshot();
       refreshLoneHeroStates();
@@ -2213,6 +2225,10 @@
     const b = state.battle;
     b.totalPhaseCount += 1;
     b.tieFirstSide = computeTieBreakerSide(b.totalPhaseCount);
+    if (typeof window !== 'undefined' && window.DemoAudio) {
+      window.DemoAudio.syncArenaTheme?.(b);
+      window.DemoShell?.updateAudioUi?.();
+    }
     refreshPhaseInspireSnapshot();
     b.plans = { blue: {}, red: {} };
     b.spellPlans = { blue: {}, red: {} };
@@ -2559,6 +2575,7 @@
 
     b.pendingSkillId = skill.id;
     b.pendingTargets = [];
+    if (typeof window !== 'undefined') window.DemoAudio?.playSfx?.('select');
     renderBattle();
   }
 
@@ -2860,6 +2877,7 @@
     if (plannedCount < required.length) return;
 
     if (side === 'blue') {
+      if (typeof window !== 'undefined') window.DemoAudio?.playSfx?.('lock');
       const redActors = getRequiredPlanActors('red');
       if (redActors.length === 0) {
         await resolvePhase(token);
@@ -5966,7 +5984,20 @@
     card.setAttribute('tabindex', isClickable ? '0' : '-1');
     card.setAttribute('aria-disabled', isClickable ? 'false' : 'true');
 
-    card.querySelector('.unit-avatar').textContent = u.avatar;
+    const avatarEl = card.querySelector('.unit-avatar');
+    if (typeof window !== 'undefined' && window.GameAssets?.renderPortraitHtml) {
+      const desiredHtml = window.GameAssets.renderPortraitHtml(u.templateKey, {
+        size: 'md',
+        fallback: u.avatar,
+        faction: u.side === 'red' ? 'goblin' : 'human'
+      });
+      if (avatarEl._lastHtml !== desiredHtml) {
+        avatarEl.innerHTML = desiredHtml;
+        avatarEl._lastHtml = desiredHtml;
+      }
+    } else {
+      avatarEl.textContent = u.avatar;
+    }
     const mountTag = hasAliveRider
       ? u.templateKey === 'jungle_boar'
         ? ` · ${riders.length}骑猪车`
@@ -6585,6 +6616,10 @@
     state.battle = null;
     state.pvpDraftStep = 'blue';
     clearArenaScenario();
+    if (typeof window !== 'undefined' && window.DemoAudio) {
+      window.DemoAudio.setBgmTheme?.('title');
+      window.DemoShell?.updateAudioUi?.();
+    }
     $('blueUnits').innerHTML = '';
     $('redUnits').innerHTML = '';
     $('battleStage').classList.add('hidden');

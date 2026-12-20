@@ -49,6 +49,22 @@
     configDraft: { ...Eng.DEFAULT_SANDBOX_CONFIG }
   };
 
+  function getAssets() {
+    return window.GameAssets || null;
+  }
+
+  function getAudio() {
+    return window.DemoAudio || null;
+  }
+
+  function unitPortraitHtml(key, fallback, size = 'xs', faction = '') {
+    const assets = getAssets();
+    if (assets && typeof assets.renderPortraitHtml === 'function') {
+      return assets.renderPortraitHtml(key, { size, fallback, faction });
+    }
+    return fallback || '⚔';
+  }
+
   function clearReplayTimer() {
     if (ui.replay.timerId !== null) {
       clearTimeout(ui.replay.timerId);
@@ -302,9 +318,28 @@
       const nb = MapMod.NODES[b];
       const isCross = !na.isMainLane || !nb.isMainLane ? (na.lane !== nb.lane || na.lane === 'cross') : na.lane !== nb.lane;
       const isPreview = previewEdges.has(`${a}-${b}`);
+      const casing = `<line class="sb-edge-casing ${isCross ? 'cross' : ''}" x1="${na.x}" y1="${na.y}" x2="${nb.x}" y2="${nb.y}" />`;
       const cls = `sb-edge ${isCross ? 'cross' : ''} ${isPreview ? 'path-preview' : ''}`;
-      return `<line class="${cls}" x1="${na.x}" y1="${na.y}" x2="${nb.x}" y2="${nb.y}" />`;
+      return `${casing}<line class="${cls}" x1="${na.x}" y1="${na.y}" x2="${nb.x}" y2="${nb.y}" />`;
     }).join('');
+
+    const assets = getAssets();
+    const isNight = view.dayNight?.phase === 'night';
+    const mapUrl = assets?.getBoardMapUrl ? assets.getBoardMapUrl(isNight) : '';
+    const clipDefs = [];
+
+    function octagonPoints(cx, cy, radius) {
+      const pts = [];
+      for (let i = 0; i < 8; i++) {
+        const ang = (Math.PI / 4) * i + Math.PI / 8;
+        pts.push(`${(cx + radius * Math.cos(ang)).toFixed(1)},${(cy + radius * Math.sin(ang)).toFixed(1)}`);
+      }
+      return pts.join(' ');
+    }
+
+    function diamondPoints(cx, cy, radius) {
+      return `${cx},${cy - radius} ${cx + radius},${cy} ${cx},${cy + radius} ${cx - radius},${cy}`;
+    }
 
     const nodesSvg = MapMod.NODE_IDS.map((nid) => {
       const n = MapMod.NODES[nid];
@@ -322,50 +357,144 @@
       if (nid === 'H') classes.push('base-blue');
       if (nid === 'G') classes.push('base-red');
 
-      const r = n.isBase ? 26 : 19;
+      const isCrossNode = n.lane === 'cross';
+      const isCompactY = /^Y[1-4]$/.test(nid);
+      const isCenterM5 = nid === 'M5';
+      const r = n.isBase ? 28 : isCompactY ? 15 : isCenterM5 ? 23 : isCrossNode ? 17 : 19;
 
-      // 任务徽标
-      let questTag = '';
-      if (mine) {
-        const ownerBadge = mine.contested ? '⚔' : mine.owner === 'blue' ? '🔵' : mine.owner === 'red' ? '🔴' : '⚪';
-        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#fde047">⛏${ownerBadge}${mine.remainingPayouts}</text>`;
-      } else if (hmine) {
-        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#c084fc">🗝废矿(8费)</text>`;
-      } else if (tower) {
-        const tOwner = tower.owner === 'blue' ? '🔵' : tower.owner === 'red' ? '🔴' : '⚪';
-        questTag = `<text x="${n.x}" y="${n.y - r - 5}" text-anchor="middle" font-size="11" fill="#7dd3fc">🗼${tOwner}</text>`;
+      // 差异化建筑节点底形：八边形要塞（基地）、双环罗盘星台（M5）、菱形符文碑（岔路）、立体石盘（主路）
+      let shapeSvg = '';
+      if (n.isBase) {
+        const baseObj = nid === 'H' ? g.bases.blue : g.bases.red;
+        const hpRatio = baseObj && baseObj.maxHp ? Math.max(0, Math.min(1, (baseObj.hp ?? baseObj.maxHp) / baseObj.maxHp)) : 1;
+        const ringR = r + 5;
+        const circ = 2 * Math.PI * ringR;
+        const dashOffset = (circ * (1 - hpRatio)).toFixed(1);
+        const arcColor = nid === 'H' ? '#38bdf8' : '#f87171';
+        shapeSvg = `
+          <polygon class="sb-node-circle" points="${octagonPoints(n.x, n.y, r)}" />
+          <polygon points="${octagonPoints(n.x, n.y, r - 6)}" fill="none" stroke="rgba(247,215,128,0.4)" stroke-width="1.2" />
+          <circle cx="${n.x}" cy="${n.y}" r="${ringR}" fill="none" stroke="rgba(15,23,42,0.75)" stroke-width="3.5" />
+          <circle cx="${n.x}" cy="${n.y}" r="${ringR}" fill="none" stroke="${arcColor}" stroke-width="3.5" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 ${n.x} ${n.y})" stroke-linecap="round" />
+        `;
+      } else if (isCenterM5) {
+        shapeSvg = `
+          <circle cx="${n.x}" cy="${n.y}" r="${r + 5}" fill="none" stroke="rgba(247,215,128,0.45)" stroke-width="1.5" stroke-dasharray="4 4" />
+          <circle class="sb-node-circle" cx="${n.x}" cy="${n.y}" r="${r}" />
+          <path d="M ${n.x} ${n.y - r + 4} L ${n.x + 4} ${n.y - 4} L ${n.x + r - 4} ${n.y} L ${n.x + 4} ${n.y + 4} L ${n.x} ${n.y + r - 4} L ${n.x - 4} ${n.y + 4} L ${n.x - r + 4} ${n.y} L ${n.x - 4} ${n.y - 4} Z" fill="rgba(247,215,128,0.14)" stroke="rgba(247,215,128,0.35)" stroke-width="0.9" pointer-events="none" />
+        `;
+      } else if (isCrossNode) {
+        shapeSvg = `
+          <polygon class="sb-node-circle" points="${diamondPoints(n.x, n.y, r + 2)}" />
+          <polygon points="${diamondPoints(n.x, n.y, r - 4)}" fill="none" stroke="rgba(247,215,128,0.22)" stroke-width="1" pointer-events="none" />
+        `;
+      } else {
+        shapeSvg = `
+          <circle class="sb-node-circle" cx="${n.x}" cy="${n.y}" r="${r}" />
+          <circle cx="${n.x}" cy="${n.y}" r="${r - 4}" fill="none" stroke="rgba(247,215,128,0.18)" stroke-width="1" pointer-events="none" />
+        `;
       }
 
-      // 棋盘小旗显示（严格遵守战争迷雾）
+      const scoutRingSvg = nv.towerScouted
+        ? `<circle class="sb-scout-ring" cx="${n.x}" cy="${n.y}" r="${r + 7}" />`
+        : '';
+
+      // 精致 SVG 胶囊徽章（Y1..Y4 移到节点左侧避免与垂直标签碰撞）
+      let questTag = '';
+      const qx = isCompactY ? n.x - r - 30 : n.x;
+      const qy = isCompactY ? n.y - 8 : n.y - r - 21;
+      if (mine) {
+        const ownerColor = mine.contested ? '#fb923c' : mine.owner === 'blue' ? '#38bdf8' : mine.owner === 'red' ? '#f87171' : '#fde047';
+        const ownerDot = mine.contested ? '⚔' : mine.owner === 'blue' ? '蓝' : mine.owner === 'red' ? '红' : '空';
+        questTag = `
+          <g pointer-events="none">
+            <rect x="${qx - 24}" y="${qy}" width="48" height="16" rx="8" fill="rgba(11,18,34,0.92)" stroke="${ownerColor}" stroke-width="1.2" />
+            <text x="${qx}" y="${qy + 11.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fef08a">⛏${ownerDot}·${mine.remainingPayouts}</text>
+          </g>
+        `;
+      } else if (hmine) {
+        questTag = `
+          <g pointer-events="none">
+            <rect x="${qx - 28}" y="${qy}" width="56" height="16" rx="8" fill="rgba(30,18,48,0.92)" stroke="#c084fc" stroke-width="1.2" />
+            <text x="${qx}" y="${qy + 11.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e9d5ff">🗝废矿8水</text>
+          </g>
+        `;
+      } else if (tower) {
+        const tColor = tower.owner === 'blue' ? '#38bdf8' : tower.owner === 'red' ? '#f87171' : '#7dd3fc';
+        const tTxt = tower.owner === 'blue' ? '塔·蓝' : tower.owner === 'red' ? '塔·红' : '哨塔';
+        questTag = `
+          <g pointer-events="none">
+            <rect x="${qx - 23}" y="${qy}" width="46" height="16" rx="8" fill="rgba(11,22,40,0.92)" stroke="${tColor}" stroke-width="1.2" />
+            <text x="${qx}" y="${qy + 11.5}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#bae6fd">🗼${tTxt}</text>
+          </g>
+        `;
+      }
+
+      // 棋盘小旗显示（优先使用路线 A 圆形立绘徽章，严格遵守战争迷雾）
       const tokens = [];
       if (nv.myFlags.length > 0) {
-        const myIcons = nv.myFlags.map((f) => Eng.getPrimaryUnit(f).avatar + (f.stealthed ? '🌫' : '')).join('');
-        tokens.push(`<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="12" fill="#e0f2fe">${side === 'blue' ? '🔵' : '🔴'}${nv.myFlags.length > 1 ? `×${nv.myFlags.length}` : ''} ${myIcons}</text>`);
+        const host = Eng.getPrimaryUnit(nv.myFlags[0]);
+        if (assets && host && assets.PORTRAITS[host.templateKey]) {
+          const cid = `sbClip_${nid}_my`;
+          const tr = nv.enemyInfo.length > 0 ? 11 : 13;
+          const ty = nv.enemyInfo.length > 0 ? n.y - 3 : n.y;
+          const tx = nv.enemyInfo.length > 0 ? n.x - 8 : n.x;
+          clipDefs.push(`<clipPath id="${cid}"><circle cx="${tx}" cy="${ty}" r="${tr}" /></clipPath>`);
+          const ring = nv.myFlags[0].stealthed ? '#93c5fd' : (side === 'blue' ? '#60a5fa' : '#f87171');
+          tokens.push(assets.renderSvgTokenPortrait(host.templateKey, tx, ty, tr, ring, cid));
+          if (nv.myFlags.length > 1) {
+            tokens.push(`<circle cx="${tx + tr}" cy="${ty + tr - 2}" r="7" fill="#0f172a" stroke="#f7d780" stroke-width="1"/><text x="${tx + tr}" y="${ty + tr + 2}" text-anchor="middle" font-size="9" font-weight="700" fill="#f7d780">×${nv.myFlags.length}</text>`);
+          }
+        } else {
+          const myIcons = nv.myFlags.map((f) => Eng.getPrimaryUnit(f).avatar + (f.stealthed ? '🌫' : '')).join('');
+          tokens.push(`<text x="${n.x}" y="${n.y + 4}" text-anchor="middle" font-size="12" fill="#e0f2fe">${side === 'blue' ? '🔵' : '🔴'}${nv.myFlags.length > 1 ? `×${nv.myFlags.length}` : ''} ${myIcons}</text>`);
+        }
       }
       if (nv.enemyInfo.length > 0) {
-        const enemyStr = nv.enemyInfo.map((ei) => {
-          const dot = ei.side === 'blue' ? '🔵' : ei.side === 'red' ? '🔴' : '🟤';
-          if (ei.detailed) {
-            const p = ei.members[0];
-            return `${dot}${p.avatar}`;
+        const firstDet = nv.enemyInfo.find((ei) => ei.detailed && ei.members && ei.members[0]);
+        if (assets && firstDet && assets.PORTRAITS[firstDet.members[0].templateKey]) {
+          const p = firstDet.members[0];
+          const cid = `sbClip_${nid}_en`;
+          const tr = nv.myFlags.length > 0 ? 11 : 13;
+          const tx = nv.myFlags.length > 0 ? n.x + 8 : n.x;
+          const ty = nv.myFlags.length > 0 ? n.y + 5 : n.y;
+          clipDefs.push(`<clipPath id="${cid}"><circle cx="${tx}" cy="${ty}" r="${tr}" /></clipPath>`);
+          const ring = firstDet.side === 'neutral' ? '#d97706' : (firstDet.side === 'red' ? '#f87171' : '#60a5fa');
+          tokens.push(assets.renderSvgTokenPortrait(p.templateKey, tx, ty, tr, ring, cid));
+          const totalEnFlags = nv.enemyInfo.reduce((sum, ei) => sum + (ei.flagCount || 1), 0);
+          if (totalEnFlags > 1) {
+            tokens.push(`<circle cx="${tx + tr}" cy="${ty + tr - 2}" r="7" fill="#0f172a" stroke="#f87171" stroke-width="1"/><text x="${tx + tr}" y="${ty + tr + 2}" text-anchor="middle" font-size="9" font-weight="700" fill="#fecaca">×${totalEnFlags}</text>`);
           }
-          return `${dot}×${ei.flagCount}`;
-        }).join(' ');
-        const yOff = nv.myFlags.length > 0 ? 17 : 5;
-        tokens.push(`<text x="${n.x}" y="${n.y + yOff}" text-anchor="middle" font-size="11" fill="#fecaca">${enemyStr}</text>`);
+        } else {
+          const enemyStr = nv.enemyInfo.map((ei) => {
+            const dot = ei.side === 'blue' ? '🔵' : ei.side === 'red' ? '🔴' : '🟤';
+            if (ei.detailed) {
+              const p = ei.members[0];
+              return `${dot}${p.avatar}`;
+            }
+            return `${dot}×${ei.flagCount}`;
+          }).join(' ');
+          const yOff = nv.myFlags.length > 0 ? 17 : 5;
+          tokens.push(`<text x="${n.x}" y="${n.y + yOff}" text-anchor="middle" font-size="11" fill="#fecaca">${enemyStr}</text>`);
+        }
       }
 
       const stepBadge = reachable[nid]
         ? `<circle cx="${n.x + r - 3}" cy="${n.y - r + 3}" r="8" fill="#10b981"/><text x="${n.x + r - 3}" y="${n.y - r + 7}" text-anchor="middle" font-size="10" font-weight="700" fill="#052e16">${reachable[nid].length}</text>`
         : '';
 
+      const labelSvg = isCompactY
+        ? `<text class="sb-node-label side-right" x="${n.x + r + 5}" y="${n.y + 4}">${n.id}</text>`
+        : `<text class="sb-node-label" x="${n.x}" y="${n.y + r + 14}">${n.isBase ? n.label : n.id}</text>`;
+
       return `
         <g class="${classes.join(' ')}" data-node="${nid}">
-          <circle class="sb-node-circle" cx="${n.x}" cy="${n.y}" r="${r}" />
+          ${scoutRingSvg}
+          ${shapeSvg}
           ${questTag}
           ${tokens.join('')}
           ${stepBadge}
-          <text class="sb-node-label" x="${n.x}" y="${n.y + r + 13}">${n.isBase ? n.label : n.id}</text>
+          ${labelSvg}
         </g>
       `;
     }).join('');
@@ -390,8 +519,46 @@
       }
     }
 
+    const boardBgSvg = mapUrl
+      ? `<image href="${mapUrl}" x="0" y="0" width="1120" height="460" preserveAspectRatio="xMidYMid slice" opacity="${isNight ? '0.62' : '0.58'}" />`
+      : '';
+    const vignetteSvg = isNight
+      ? '<rect x="0" y="0" width="1120" height="460" fill="url(#sbNightScrim)" />'
+      : '<rect x="0" y="0" width="1120" height="460" fill="url(#sbDayScrim)" />';
+    const ornamentsSvg = `
+      <g pointer-events="none" opacity="0.72">
+        <rect x="6" y="6" width="1108" height="448" rx="10" fill="none" stroke="rgba(226,184,87,0.34)" stroke-width="1.2" />
+        <path d="M 10 34 L 10 10 L 34 10 M 1086 10 L 1110 10 L 1110 34 M 10 426 L 10 450 L 34 450 M 1086 450 L 1110 450 L 1110 426" fill="none" stroke="#e2b857" stroke-width="2.4" stroke-linecap="square" />
+        <text class="sb-lane-plaque" x="260" y="28">北岭高地 · 上路</text>
+        <text class="sb-lane-plaque" x="260" y="200">王室大道 · 中路</text>
+        <text class="sb-lane-plaque" x="260" y="438">幽谷密林 · 下路</text>
+        <g transform="translate(1062,402)" opacity="0.42">
+          <circle cx="0" cy="0" r="26" fill="none" stroke="#e2b857" stroke-width="1.2" />
+          <circle cx="0" cy="0" r="20" fill="none" stroke="#e2b857" stroke-width="0.7" stroke-dasharray="3 3" />
+          <path d="M 0 -24 L 5 -5 L 24 0 L 5 5 L 0 24 L -5 5 L -24 0 L -5 -5 Z" fill="rgba(226,184,87,0.28)" stroke="#f7d780" stroke-width="1" />
+          <text x="0" y="-28" text-anchor="middle" font-size="8.5" fill="#f7d780" font-weight="700">N</text>
+        </g>
+      </g>
+    `;
+
     return `
       <svg class="sandbox-svg" viewBox="0 0 1120 460" aria-label="三线棋盘沙盘地图">
+        <defs>
+          <radialGradient id="sbDayScrim" cx="50%" cy="50%" r="68%">
+            <stop offset="0%" stop-color="#0f172a" stop-opacity="0.18"/>
+            <stop offset="68%" stop-color="#0a1020" stop-opacity="0.46"/>
+            <stop offset="100%" stop-color="#060914" stop-opacity="0.76"/>
+          </radialGradient>
+          <radialGradient id="sbNightScrim" cx="50%" cy="50%" r="68%">
+            <stop offset="0%" stop-color="#1e1b4b" stop-opacity="0.22"/>
+            <stop offset="68%" stop-color="#090c1c" stop-opacity="0.56"/>
+            <stop offset="100%" stop-color="#050712" stop-opacity="0.82"/>
+          </radialGradient>
+          ${clipDefs.join('')}
+        </defs>
+        ${boardBgSvg}
+        ${vignetteSvg}
+        ${ornamentsSvg}
         ${edgesSvg}
         ${replayOverlaySvg}
         ${nodesSvg}
@@ -493,7 +660,7 @@
       return `
         <div class="sb-flag-card ${ui.selectedFlagId === f.id ? 'selected' : ''}" data-flag-id="${f.id}">
           <div class="sb-flag-top">
-            <span>${host.avatar} ${host.name} @ <strong>${f.nodeId}</strong></span>
+            <span class="sb-flag-title-wrap">${unitPortraitHtml(host.templateKey, host.avatar, 'sm', side === 'red' ? 'goblin' : 'human')} <span>${host.name} @ <strong>${f.nodeId}</strong></span></span>
             <span>💨速${spd}(走${range}格)</span>
           </div>
           <div class="sb-flag-meta">${membersStr}${f.stealthed ? ' · 🌫️隐形' : ''}${f.holyProtectedThisRound ? ' · 🧿护符' : ''}</div>
@@ -569,7 +736,7 @@
     const myElixir = g.elixir[side];
     const shopHtml = Object.values(Eng.UNIT_TEMPLATES).map((tpl) => `
       <button type="button" class="sb-shop-btn sb-buy-unit" data-key="${tpl.key}" ${myElixir < tpl.cost || g.stage === 'finished' ? 'disabled' : ''}>
-        <span>${tpl.avatar} ${tpl.name}</span>
+        <span class="sb-shop-label">${unitPortraitHtml(tpl.key, tpl.avatar, 'xs', tpl.factionKey)} ${tpl.name}</span>
         <span>${tpl.cost}水</span>
       </button>
     `).join('');
@@ -578,7 +745,7 @@
       const owned = mySpells.owned.includes(sp.key);
       return `
         <button type="button" class="sb-shop-btn sb-buy-spell" data-skey="${sp.key}" ${owned || myElixir < sp.cost || g.stage === 'finished' ? 'disabled' : ''}>
-          <span>${sp.avatar} ${sp.name}</span>
+          <span class="sb-shop-label">${unitPortraitHtml(sp.key, sp.avatar, 'xs', 'spell')} ${sp.name}</span>
           <span>${owned ? '已持有' : `${sp.cost}水`}</span>
         </button>
       `;
@@ -663,7 +830,7 @@
         : null;
       const topUnitsHtml = (summary.units || []).slice(0, 6).map((u) => `
         <div class="sb-unit-stat-row">
-          ${u.avatar} <strong>${u.name}</strong>：输出 ${u.dmgDealt} · 击杀 ${u.kills} ${u.alive ? '（存活）' : '（阵亡）'}
+          ${unitPortraitHtml(u.templateKey, u.avatar, 'xs', u.side === 'red' ? 'goblin' : 'human')} <span><strong>${u.name}</strong>：输出 ${u.dmgDealt} · 击杀 ${u.kills} ${u.alive ? '（存活）' : '（阵亡）'}</span>
         </div>
       `).join('');
       victoryBanner = `
@@ -761,6 +928,10 @@
     `;
 
     bindSandboxEvents(root);
+    if (ui.activeMode === 'sandbox' && g) {
+      getAudio()?.syncSandboxTheme?.(g);
+      window.DemoShell?.updateAudioUi?.();
+    }
     window.TutorialGuide?.onUiUpdated?.(ui.activeMode);
   }
 
@@ -859,7 +1030,10 @@
           const type = engaged || ui.orderMode === 'retreat' ? 'retreat' : 'move';
           const res = Eng.submitFlagOrder(g, side, flag.id, { type, path: reachable[nid] });
           if (!res.ok) Eng.addSandboxLog?.(g, `⚠️ ${res.reason}`, side);
-          else window.TutorialGuide?.notifyAction?.('move');
+          else {
+            getAudio()?.playSfx?.('move');
+            window.TutorialGuide?.notifyAction?.('move');
+          }
           ui.orderMode = 'move';
         }
         renderSandbox();
@@ -934,7 +1108,10 @@
     root.querySelectorAll('.sb-buy-unit').forEach((btn) => {
       btn.addEventListener('click', () => {
         const res = Eng.buyUnit(g, side, btn.dataset.key);
-        if (res.ok) ui.selectedFlagId = res.flag.id;
+        if (res.ok) {
+          getAudio()?.playSfx?.('mine');
+          ui.selectedFlagId = res.flag.id;
+        }
         renderSandbox();
       });
     });
@@ -960,11 +1137,17 @@
         Eng.generateSandboxAiOrders(g, 'red');
       }
       Eng.resolveRound(g);
+      getAudio()?.playSfx?.('lock');
       const visibleEvents = Eng.getVisibleRoundEvents ? Eng.getVisibleRoundEvents(g, 'blue') : [];
+      if (visibleEvents.some((e) => e.killed)) getAudio()?.playSfx?.('death');
+      else if (visibleEvents.some((e) => e.phase === 'combat')) getAudio()?.playSfx?.('slash');
+      else if (visibleEvents.some((e) => e.phase === 'mine')) getAudio()?.playSfx?.('mine');
       startReplayPlayback(visibleEvents);
 
       if (g.stage !== 'finished') {
         Eng.startNextRound(g);
+        getAudio()?.syncSandboxTheme?.(g);
+        window.DemoShell?.updateAudioUi?.();
       } else if (!ui.recordedFinish) {
         ui.recordedFinish = true;
         const summary = Eng.getMatchSummary(g);
@@ -993,6 +1176,7 @@
     startCampaignLevel,
     startTutorialScenario,
     getActiveMode: () => ui.activeMode,
+    getGame: () => ui.game,
     switchTopMode
   };
 

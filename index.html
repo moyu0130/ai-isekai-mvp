@@ -59,6 +59,25 @@
         </div>
         <button type="button" class="btn btn-outline btn-sm tutorial-trigger-btn" id="btnStartTutorial" title="开启分步交互式新手引导与精简教学局">🎓 新手引导</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleSettings" title="查看或自定义对局规则">⚙ 规则设置</button>
+        <div class="audio-control-wrap">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnAudioPanel" title="开关音效与 BGM 音量">🔊 音效</button>
+          <div class="audio-popover hidden" id="audioPopover" role="region" aria-label="音频设置">
+            <div class="audio-popover-head">
+              <span>🎵 音效与配乐</span>
+              <button type="button" class="btn btn-outline btn-xs" id="btnAudioMuteToggle">🔇 静音</button>
+            </div>
+            <label class="audio-slider-row">
+              <span class="audio-slider-label"><span>战斗音效 (SFX)</span><strong id="lblSfxVol">70%</strong></span>
+              <input type="range" id="rngSfxVol" min="0" max="100" value="70" />
+            </label>
+            <label class="audio-slider-row">
+              <span class="audio-slider-label"><span>背景音乐 (BGM)</span><strong id="lblBgmVol">35%</strong></span>
+              <input type="range" id="rngBgmVol" min="0" max="100" value="35" />
+            </label>
+            <div class="audio-theme-note" id="audioThemeNote">当前配乐：待机（点击页面后激活）</div>
+            <div class="audio-track-pills" id="audioTrackPills" role="group" aria-label="配乐主题试听与自动切换"></div>
+          </div>
+        </div>
         <button type="button" class="btn btn-ghost btn-sm" id="btnToggleGuide" title="查看全部 10 名角色、2 张场外法术与核心机制速查">📖 规则速查</button>
         <button type="button" class="btn btn-outline btn-sm battle-only hidden" id="btnRestartDraft">↺ 重选阵容</button>
       </div>
@@ -533,6 +552,8 @@
   <script src="core/templates.js"></script>
   <script src="core/storage.js"></script>
   <script src="core/campaign.js"></script>
+  <script src="core/assets.js"></script>
+  <script src="core/audio.js"></script>
   <script src="game.js"></script>
   <script src="sandbox-map.js"></script>
   <script src="sandbox-engine.js"></script>
