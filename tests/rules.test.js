@@ -1378,6 +1378,36 @@ async function main() {
     assert.ok(state.battle.totalActionsResolved >= 6, '多轮交锋应稳定结算全部角色与场外法术行动');
   });
 
+  await runTest('AI：旗手与食人魔共用重击限次，纯剑士威胁不消耗护符', async () => {
+    for (const level of ['hard', 'master']) {
+      const app = bootApp({ playSpeed: '0' });
+      const { state, generateAiPlans } = app.hook;
+      state.mode = 'pve';
+      state.aiDifficulty = level;
+      state.draft.blue = Array(5).fill('swordsman');
+      state.draft.red = ['flagbearer', 'ogre', 'mage_apprentice'];
+      state.draftSpells.blue = [];
+      state.draftSpells.red = ['holy_talisman'];
+      await app.drainModals(app.hook.startBattle({seed: 1}));
+      const battle = state.battle;
+      const ogre = battle.units.find(u => u.templateKey === 'ogre');
+      const flag = battle.units.find(u => u.templateKey === 'flagbearer');
+      generateAiPlans();
+      const plans = battle.plans.red;
+      assert.strictEqual(plans[flag.id].skillId, 'command');
+      const actions = [plans[ogre.id], ...plans[flag.id].commandSubPlans];
+      assert.strictEqual(actions.filter(p => p.skillId === 'ogre_smash').length, 1);
+      assert.ok(!battle.spellPlans.red.holy_talisman);
+      // 模拟旧存档或手工冲突指令，验证执行器也能兜底。
+      plans[ogre.id].skillId = 'ogre_smash';
+      plans[flag.id].commandSubPlans[0].skillId = 'ogre_smash';
+      app.hook.autoFillBasicAttacks('blue');
+      await app.drainModals(app.hook.resolvePhase(battle.token));
+      assert.strictEqual(ogre.usedSkillsThisRound.ogre_smash, 1);
+      assert.strictEqual(ogre.usedSkillsThisRound.basic_attack, 1);
+    }
+  });
+
   // 汇总结果
   const passed = results.filter((r) => r.ok).length;
   const failed = results.length - passed;

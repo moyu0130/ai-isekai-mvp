@@ -37,8 +37,85 @@
     pendingSpellKey: null,
     mountPickMode: null, // mountFlagId
     showConfig: false,
+    activeCampaign: null,
+    recordedFinish: false,
+    replaySpeed: 1, // 1 = 550ms, 2 = 260ms, 0 = instant
+    replay: {
+      events: [],
+      index: -1,
+      playing: false,
+      timerId: null
+    },
     configDraft: { ...Eng.DEFAULT_SANDBOX_CONFIG }
   };
+
+  function clearReplayTimer() {
+    if (ui.replay.timerId !== null) {
+      clearTimeout(ui.replay.timerId);
+      ui.replay.timerId = null;
+    }
+    ui.replay.playing = false;
+  }
+
+  function resetReplayState() {
+    clearReplayTimer();
+    ui.replay.events = [];
+    ui.replay.index = -1;
+  }
+
+  function advanceReplayStep() {
+    clearReplayTimer();
+    if (!ui.replay.events.length) return;
+    if (ui.replay.index < ui.replay.events.length - 1) {
+      ui.replay.index += 1;
+    }
+    renderSandbox();
+  }
+
+  function skipReplayToEnd() {
+    clearReplayTimer();
+    if (ui.replay.events.length > 0) {
+      ui.replay.index = ui.replay.events.length - 1;
+    }
+    renderSandbox();
+  }
+
+  function scheduleNextReplayTick() {
+    clearReplayTimer();
+    if (!ui.replay.events.length) return;
+    if (ui.replaySpeed === 0) {
+      ui.replay.index = ui.replay.events.length - 1;
+      return;
+    }
+    if (ui.replay.index >= ui.replay.events.length - 1) return;
+    const delay = ui.replaySpeed === 2 ? 260 : 550;
+    ui.replay.playing = true;
+    ui.replay.timerId = setTimeout(() => {
+      ui.replay.timerId = null;
+      ui.replay.index += 1;
+      if (ui.replay.index < ui.replay.events.length - 1) {
+        renderSandbox();
+        scheduleNextReplayTick();
+      } else {
+        ui.replay.playing = false;
+        renderSandbox();
+      }
+    }, delay);
+  }
+
+  function startReplayPlayback(events) {
+    resetReplayState();
+    ui.replay.events = Array.isArray(events) ? events : [];
+    if (ui.replay.events.length === 0) return;
+    if (ui.replaySpeed === 0) {
+      ui.replay.index = ui.replay.events.length - 1;
+    } else {
+      ui.replay.index = 0;
+      if (ui.replay.events.length > 1) {
+        scheduleNextReplayTick();
+      }
+    }
+  }
 
   function getViewerSide() {
     if (!ui.game) return 'blue';
@@ -47,7 +124,12 @@
   }
 
   function initNewSandboxGame(customCfg = null) {
+    resetReplayState();
+    ui.activeCampaign = null;
+    ui.recordedFinish = false;
     const cfg = customCfg ? { ...ui.configDraft, ...customCfg } : { ...ui.configDraft };
+    if (customCfg && customCfg.aiDifficulty) ui.configDraft.aiDifficulty = customCfg.aiDifficulty;
+    if (customCfg && customCfg.mode) ui.configDraft.mode = customCfg.mode;
     ui.game = Eng.createSandboxGame(cfg);
     ui.selectedFlagId = null;
     ui.selectedNodeId = 'M5';
@@ -63,6 +145,33 @@
     const firstFlags = Eng.getPlayerFlags(ui.game, 'blue');
     if (firstFlags.length > 0) ui.selectedFlagId = firstFlags[0].id;
     renderSandbox();
+  }
+
+  function startCampaignLevel(levelCfg) {
+    if (!levelCfg || !window.DemoCampaign) return false;
+    resetReplayState();
+    ui.activeMode = 'sandbox';
+    ui.activeCampaign = levelCfg;
+    ui.recordedFinish = false;
+    ui.viewerSide = 'blue';
+    ui.pendingSpellKey = null;
+    ui.mountPickMode = null;
+    ui.orderMode = 'move';
+    ui.showConfig = false;
+
+    $('btnSwitchSandbox')?.classList.add('active');
+    $('btnSwitchArena')?.classList.remove('active');
+    $('sandboxApp')?.classList.remove('hidden');
+    $('mainLayout')?.classList.add('hidden');
+    $('timelineBar')?.classList.add('hidden');
+    $('phaseTracker')?.classList.add('hidden');
+
+    const res = window.DemoCampaign.setupSandboxCampaignGame(Eng, levelCfg);
+    ui.game = res.game;
+    ui.selectedFlagId = res.primaryFlagId;
+    ui.selectedNodeId = res.focusNodeId || 'M5';
+    renderSandbox();
+    return true;
   }
 
   function deployBalancedBundle(side) {
@@ -130,6 +239,9 @@
       hiddenMineCount: 0,
       seed: 2026
     });
+    resetReplayState();
+    ui.activeCampaign = null;
+    ui.recordedFinish = false;
     ui.game = g;
     ui.viewerSide = 'blue';
     ui.pendingSpellKey = null;
@@ -148,7 +260,7 @@
 
     Eng.spawnOrdinaryMine(g, 'M5');
     Eng.startNextRound(g, { skipAutoSpawn: true });
-    Eng.addSandboxLog(g, '🎓 已加载【3 旗精简教学局】：中路 M5 刷新了普通矿场，推荐指挥 M2 骑士抢矿！', 'blue', 'M2', 'round');
+    Eng.addSandboxLog(g, '🎓 双方各以 3 旗开局，每回合均可增援。骑士可先走到 M4，再争夺 M5 矿场。移动后本回合不能攻击。', 'blue', 'M2', 'round');
 
     ui.selectedFlagId = bKnight?.id || null;
     ui.selectedNodeId = 'M5';
@@ -258,9 +370,30 @@
       `;
     }).join('');
 
+    const curEv = (ui.replay.events.length > 0 && ui.replay.index >= 0)
+      ? ui.replay.events[Math.min(ui.replay.index, ui.replay.events.length - 1)]
+      : null;
+    let replayOverlaySvg = '';
+    if (curEv) {
+      if (Array.isArray(curEv.path) && curEv.path.length > 1) {
+        const pts = curEv.path.map((pid) => MapMod.NODES[pid]).filter(Boolean);
+        if (pts.length > 1) {
+          const dAttr = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
+          replayOverlaySvg += `<path class="sb-replay-trail" d="${dAttr}" />`;
+        }
+      }
+      const pulseNodeId = curEv.toNodeId || curEv.nodeId;
+      const pulseNode = pulseNodeId ? MapMod.NODES[pulseNodeId] : null;
+      if (pulseNode) {
+        const pCls = curEv.phase === 'combat' ? 'combat' : curEv.phase === 'mine' ? 'mine' : '';
+        replayOverlaySvg += `<circle class="sb-replay-pulse ${pCls}" cx="${pulseNode.x}" cy="${pulseNode.y}" r="24" />`;
+      }
+    }
+
     return `
       <svg class="sandbox-svg" viewBox="0 0 1120 460" aria-label="三线棋盘沙盘地图">
         ${edgesSvg}
+        ${replayOverlaySvg}
         ${nodesSvg}
       </svg>
     `;
@@ -297,10 +430,10 @@
             <option value="pvp" ${g.config.mode === 'pvp' ? 'selected' : ''}>🎭 双人热座</option>
           </select>
           <select id="sbDiffSel" class="speed-select ${g.config.mode === 'pvp' ? 'hidden' : ''}" aria-label="沙盘 AI 难度">
-            <option value="easy" ${g.config.aiDifficulty === 'easy' ? 'selected' : ''}>🌱 轻松AI</option>
-            <option value="normal" ${g.config.aiDifficulty === 'normal' ? 'selected' : ''}>⚔️ 标准AI</option>
-            <option value="hard" ${g.config.aiDifficulty === 'hard' ? 'selected' : ''}>🔥 困难AI</option>
-            <option value="master" ${g.config.aiDifficulty === 'master' ? 'selected' : ''}>👑 大师AI</option>
+            <option value="easy" ${g.config.aiDifficulty === 'easy' ? 'selected' : ''}>🌱 轻松 · 就近抢矿</option>
+            <option value="normal" ${g.config.aiDifficulty === 'normal' ? 'selected' : ''}>⚔️ 标准 · 分兵支援</option>
+            <option value="hard" ${g.config.aiDifficulty === 'hard' ? 'selected' : ''}>🔥 困难 · 预留驻军</option>
+            <option value="master" ${g.config.aiDifficulty === 'master' ? 'selected' : ''}>👑 大师 · 预判拦截</option>
           </select>
           <button type="button" class="btn btn-ghost btn-sm" id="sbBtnConfig">⚙ 沙盘参数</button>
           <button type="button" class="btn btn-outline btn-sm" id="sbBtnRestart">↺ 新开一局</button>
@@ -474,19 +607,95 @@
       </div>
     ` : '';
 
-    // 胜负横幅
-    const victoryBanner = g.stage === 'finished' ? `
-      <div class="sb-card" style="border-color:#facc15;background:rgba(250,204,21,0.12)">
-        <div class="sb-section-head">
-          <h3>🏆 对局结束：${g.winner === 'blue' ? '🔵 蓝方（人类）获胜！' : g.winner === 'red' ? '🔴 红方（哥布林）获胜！' : '⚖ 双方同归于尽'}</h3>
-          <button type="button" class="btn btn-primary btn-sm" id="sbBtnPlayAgain">再来一局</button>
+    const campaignBannerHtml = ui.activeCampaign ? `
+      <div class="campaign-banner" id="sbCampaignBanner">
+        <div class="campaign-banner-info">
+          <strong>📖 ${ui.activeCampaign.title}</strong>
+          <span>${ui.activeCampaign.objective}</span>
+          ${ui.activeCampaign.hint ? `<small>💡 ${ui.activeCampaign.hint}</small>` : ''}
         </div>
-        <div style="font-size:12.5px">胜利原因：${g.victoryReason} · 共进行 ${g.round} 回合。</div>
+        <div class="campaign-banner-actions">
+          <button type="button" class="btn btn-outline btn-xs" id="sbBtnRestartCampaign">↺ 重开本关</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="sbBtnBackTitleFromBanner">🏠 主菜单</button>
+        </div>
       </div>
     ` : '';
 
+    // 回合演播抽屉/条（仅展示玩家当前视野内可见的事件）
+    const replayEvents = ui.replay.events || [];
+    const curEvIdx = replayEvents.length > 0 ? Math.max(0, Math.min(ui.replay.index, replayEvents.length - 1)) : -1;
+    const curReplayEv = curEvIdx >= 0 ? replayEvents[curEvIdx] : null;
+    const phaseNameMap = {
+      move: '行军',
+      retreat: '脱战',
+      mine: '矿场',
+      magic: '法术',
+      combat: '战斗'
+    };
+    const replayBarHtml = replayEvents.length > 0 ? `
+      <div class="sb-replay-bar" id="sbReplayBar">
+        <div class="sb-replay-top">
+          <div class="sandbox-hud-group">
+            <span class="sb-replay-badge">🎞 本回合演播 · ${phaseNameMap[curReplayEv?.phase] || '事件'}</span>
+            <span>进度：<strong>${curEvIdx + 1} / ${replayEvents.length}</strong></span>
+          </div>
+          <div class="sb-replay-controls">
+            <select id="sbReplaySpeedSel" class="speed-select" aria-label="演播倍速">
+              <option value="1" ${ui.replaySpeed === 1 ? 'selected' : ''}>1× 正常</option>
+              <option value="2" ${ui.replaySpeed === 2 ? 'selected' : ''}>2× 快速</option>
+              <option value="0" ${ui.replaySpeed === 0 ? 'selected' : ''}>⚡ 瞬时</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-xs" id="sbBtnReplayRestart">⏮ 重播</button>
+            <button type="button" class="btn btn-outline btn-xs" id="sbBtnReplayStep" ${curEvIdx >= replayEvents.length - 1 ? 'disabled' : ''}>⏭ 步进</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="sbBtnReplaySkip" ${curEvIdx >= replayEvents.length - 1 ? 'disabled' : ''}>⏩ 跳过</button>
+          </div>
+        </div>
+        <div class="sb-replay-text">${curReplayEv ? `${curReplayEv.icon} ${curReplayEv.text}` : ''}</div>
+      </div>
+    ` : '';
+
+    // 战后数据复盘卡片
+    let victoryBanner = '';
+    if (g.stage === 'finished') {
+      const summary = Eng.getMatchSummary(g);
+      const nextLv = (ui.activeCampaign && g.winner === 'blue' && ui.activeCampaign.id < 4 && window.DemoCampaign)
+        ? window.DemoCampaign.getLevel(ui.activeCampaign.id + 1)
+        : null;
+      const topUnitsHtml = (summary.units || []).slice(0, 6).map((u) => `
+        <div class="sb-unit-stat-row">
+          ${u.avatar} <strong>${u.name}</strong>：输出 ${u.dmgDealt} · 击杀 ${u.kills} ${u.alive ? '（存活）' : '（阵亡）'}
+        </div>
+      `).join('');
+      victoryBanner = `
+        <div class="sb-card sb-summary-card" id="sbMatchSummary">
+          <div class="sb-section-head">
+            <h3>🏆 对局结束：${g.winner === 'blue' ? '🔵 蓝方（人类）获胜！' : g.winner === 'red' ? '🔴 红方（哥布林）获胜！' : '⚖ 双方同归于尽'}</h3>
+            <span style="font-size:12px;color:#fde68a">种子 #${summary.seedLabel}</span>
+          </div>
+          <div style="font-size:12.5px">胜利原因：${summary.victoryReason} · 共进行 <strong>${summary.rounds}</strong> 回合</div>
+          <div class="sb-summary-kpis">
+            <div class="sb-summary-kpi">蓝方基地 HP<strong>${summary.bases.blue.hp === null ? '无敌' : `${summary.bases.blue.hp}/${summary.bases.blue.maxHp}`}</strong></div>
+            <div class="sb-summary-kpi">红方基地 HP<strong>${summary.bases.red.hp === null ? '无敌' : `${summary.bases.red.hp}/${summary.bases.red.maxHp}`}</strong></div>
+            <div class="sb-summary-kpi">矿场圣水（蓝/红）<strong>${summary.mineElixir.blue} / ${summary.mineElixir.red}</strong></div>
+            <div class="sb-summary-kpi">总伤害（蓝/红）<strong>${summary.sideStats.blue.dmgDealt} / ${summary.sideStats.red.dmgDealt}</strong></div>
+            <div class="sb-summary-kpi">总击杀（蓝/红）<strong>${summary.sideStats.blue.kills} / ${summary.sideStats.red.kills}</strong></div>
+          </div>
+          ${summary.mvpUnit ? `<div class="sb-mvp-strip">🏅 本场 MVP：<strong>${summary.mvpUnit.avatar} ${summary.mvpUnit.name}</strong>（输出 ${summary.mvpUnit.dmgDealt} · 击杀 ${summary.mvpUnit.kills}）</div>` : ''}
+          ${topUnitsHtml ? `<div class="sb-unit-table">${topUnitsHtml}</div>` : ''}
+          <div class="sb-summary-actions">
+            ${nextLv ? `<button type="button" class="btn btn-primary btn-sm" id="sbBtnNextCampaign">▶ 挑战第 ${nextLv.id} 关</button>` : ''}
+            <button type="button" class="btn btn-outline btn-sm" id="sbBtnReplaySameSeed">🔁 同种子再战</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sbBtnPlayAgain">🎲 随机新局</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="sbBtnExportJson">📥 导出战报 JSON</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="sbBtnReturnTitle">🏠 返回主菜单</button>
+          </div>
+        </div>
+      `;
+    }
+
     root.innerHTML = `
       ${hudHtml}
+      ${campaignBannerHtml}
       ${tutorialBannerHtml}
       ${configDrawerHtml}
       ${victoryBanner}
@@ -508,6 +717,7 @@
               ${buildSvgMapHtml(view)}
             </div>
           </div>
+          ${replayBarHtml}
 
           <div class="sandbox-command-panel">
             <div class="sb-section-head">
@@ -585,8 +795,45 @@
       initNewSandboxGame();
     });
 
-    root.querySelector('#sbBtnRestart')?.addEventListener('click', () => initNewSandboxGame());
+    root.querySelector('#sbBtnRestart')?.addEventListener('click', () => {
+      if (ui.activeCampaign) startCampaignLevel(ui.activeCampaign);
+      else initNewSandboxGame();
+    });
+    root.querySelector('#sbBtnRestartCampaign')?.addEventListener('click', () => {
+      if (ui.activeCampaign) startCampaignLevel(ui.activeCampaign);
+    });
+    root.querySelector('#sbBtnBackTitleFromBanner')?.addEventListener('click', () => {
+      clearReplayTimer();
+      window.DemoShell?.openTitleScreen?.();
+    });
     root.querySelector('#sbBtnPlayAgain')?.addEventListener('click', () => initNewSandboxGame());
+    root.querySelector('#sbBtnReplaySameSeed')?.addEventListener('click', () => {
+      if (ui.activeCampaign) startCampaignLevel(ui.activeCampaign);
+      else initNewSandboxGame({ seed: g.seedNum });
+    });
+    root.querySelector('#sbBtnNextCampaign')?.addEventListener('click', () => {
+      if (ui.activeCampaign && ui.activeCampaign.id < 4) {
+        window.DemoShell?.launchCampaignLevel?.(ui.activeCampaign.id + 1);
+      }
+    });
+    root.querySelector('#sbBtnExportJson')?.addEventListener('click', () => {
+      window.DemoShell?.exportMatchJson?.(Eng.getMatchSummary(g));
+    });
+    root.querySelector('#sbBtnReturnTitle')?.addEventListener('click', () => {
+      clearReplayTimer();
+      window.DemoShell?.openTitleScreen?.();
+    });
+
+    root.querySelector('#sbReplaySpeedSel')?.addEventListener('change', (e) => {
+      ui.replaySpeed = Number(e.target.value);
+      if (ui.replaySpeed === 0) skipReplayToEnd();
+    });
+    root.querySelector('#sbBtnReplayRestart')?.addEventListener('click', () => {
+      startReplayPlayback(ui.replay.events);
+      renderSandbox();
+    });
+    root.querySelector('#sbBtnReplayStep')?.addEventListener('click', advanceReplayStep);
+    root.querySelector('#sbBtnReplaySkip')?.addEventListener('click', skipReplayToEnd);
     root.querySelector('#sbBannerStartGuide')?.addEventListener('click', () => {
       window.TutorialGuide?.open('sandbox', 0);
       renderSandbox();
@@ -713,8 +960,15 @@
         Eng.generateSandboxAiOrders(g, 'red');
       }
       Eng.resolveRound(g);
+      const visibleEvents = Eng.getVisibleRoundEvents ? Eng.getVisibleRoundEvents(g, 'blue') : [];
+      startReplayPlayback(visibleEvents);
+
       if (g.stage !== 'finished') {
         Eng.startNextRound(g);
+      } else if (!ui.recordedFinish) {
+        ui.recordedFinish = true;
+        const summary = Eng.getMatchSummary(g);
+        window.DemoShell?.onSandboxMatchFinished?.(summary, ui.activeCampaign);
       }
       const nextFlags = Eng.getPlayerFlags(g, 'blue');
       if (!ui.selectedFlagId || !Eng.getFlagById(g, ui.selectedFlagId)?.members.some((m) => m.alive)) {
@@ -726,6 +980,17 @@
   }
 
   window.SandboxUIController = {
+    startNewGame: (cfgPatch = {}) => {
+      ui.activeMode = 'sandbox';
+      $('btnSwitchSandbox')?.classList.add('active');
+      $('btnSwitchArena')?.classList.remove('active');
+      $('sandboxApp')?.classList.remove('hidden');
+      $('mainLayout')?.classList.add('hidden');
+      $('timelineBar')?.classList.add('hidden');
+      $('phaseTracker')?.classList.add('hidden');
+      initNewSandboxGame(cfgPatch);
+    },
+    startCampaignLevel,
     startTutorialScenario,
     getActiveMode: () => ui.activeMode,
     switchTopMode

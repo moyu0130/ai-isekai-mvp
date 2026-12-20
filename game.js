@@ -601,6 +601,31 @@
     }
   };
 
+  // M1：当核心模板模块 core/templates.js 已加载时，同步唯一权威基础数值（保持 V1.0 原数值）
+  if (typeof globalThis !== 'undefined' && globalThis.GameTemplates) {
+    const coreTpls = globalThis.GameTemplates.UNIT_TEMPLATES;
+    Object.keys(coreTpls).forEach((k) => {
+      if (UNIT_TEMPLATES[k]) {
+        const src = coreTpls[k];
+        UNIT_TEMPLATES[k].cost = src.cost;
+        UNIT_TEMPLATES[k].maxHp = src.maxHp;
+        UNIT_TEMPLATES[k].atk = src.atk;
+        UNIT_TEMPLATES[k].maxAp = src.maxAp;
+        UNIT_TEMPLATES[k].spd = src.spd;
+        UNIT_TEMPLATES[k].dodge = src.dodge;
+      }
+    });
+    const coreSpells = globalThis.GameTemplates.SPELLS;
+    Object.keys(coreSpells).forEach((sk) => {
+      if (OFF_FIELD_SPELLS[sk]) {
+        Object.assign(OFF_FIELD_SPELLS[sk], {
+          cost: coreSpells[sk].cost,
+          spd: coreSpells[sk].spd
+        });
+      }
+    });
+  }
+
   const PRESETS = {
     v1_showcase: {
       blue: ['swordsman', 'shieldbearer', 'mage_apprentice', 'flagbearer'],
@@ -700,6 +725,10 @@
       blue: ['holy_talisman'],
       red: ['invisibility_spell']
     },
+    activeScenario: null,
+    savedMaxCostBeforeScenario: null,
+    pendingSeedOverride: null,
+    lastMatchSummary: null,
     battle: null
   };
 
@@ -1623,7 +1652,12 @@
 
       battleTokenCounter += 1;
       const token = battleTokenCounter;
-      const seed = generateSeed();
+      const seed = state.pendingSeedOverride !== null && state.pendingSeedOverride !== undefined
+        ? {
+            num: Number(state.pendingSeedOverride) >>> 0,
+            label: (Number(state.pendingSeedOverride) >>> 0).toString(16).toUpperCase().padStart(6, '0')
+          }
+        : generateSeed();
       const settingsSnapshot = { ...state.settings };
       const diffSnapshot = state.aiDifficulty;
       const diffInfo = AI_DIFFICULTIES[diffSnapshot] || AI_DIFFICULTIES.normal;
@@ -2899,19 +2933,51 @@
       return sc;
     };
 
-    // 1) 神圣护符：面对敌方嘲讽/魔法球/萨满/哥布林时庇护我方高价值核心
+    // 大师先上隐形保护最高价值脆皮核心，再给可见主核套神圣护符避免双重保护浪费
+    if (
+      diff === 'master' &&
+      redSpells.owned.includes('invisibility_spell') &&
+      !redSpells.used.invisibility_spell &&
+      allies.length >= 2
+    ) {
+      const stealthScore = (u) => {
+        let sc = 40 - u.hp * 0.5 + u.cost * 9 + u.atk * 4;
+        if (['mage_apprentice', 'goblin_shaman', 'flagbearer'].includes(u.templateKey)) sc += 34;
+        if (u.templateKey === 'knight' || u.templateKey === 'ogre') sc += 26;
+        if (u.templateKey === 'swordsman') sc += 18;
+        if (u.templateKey === 'shieldbearer' || u.templateKey === 'jungle_boar') sc -= 28;
+        return sc;
+      };
+      const pick = [...allies]
+        .filter((a) => !a.stealthed)
+        .sort((a, c) => stealthScore(c) - stealthScore(a))[0];
+      if (pick) {
+        b.spellPlans.red.invisibility_spell = {
+          spellKey: 'invisibility_spell',
+          side: 'red',
+          targetId: pick.id
+        };
+      }
+    }
+
+    // 1) 神圣护符：面对敌方嘲讽/魔法球/萨满/哥布林时庇护我方高价值可见核心
     if (redSpells.owned.includes('holy_talisman') && !redSpells.used.holy_talisman) {
       const hasDebuffer = enemies.some(
-        (e) =>
-          e.ap > 0 &&
-          ['shieldbearer', 'mage_apprentice', 'goblin_shaman', 'goblin'].includes(e.templateKey)
+        e => [e, ...getAliveRiders(e)].some(m => m.ap > 0 && !m.confused && (
+          (m.templateKey === 'shieldbearer' && canUseSkill(m, getSkillDef(m,'taunt'))) ||
+          (m.templateKey === 'mage_apprentice' && !m.usedSkillsThisRound.magic_ball) ||
+          (m.templateKey === 'goblin_shaman' && (!m.usedSkillsThisRound.chaos_magic || !m.usedSkillsThisRound.curse_magic)) ||
+          m.templateKey === 'goblin'))
       );
-      const triggerChance =
-        diff === 'easy' ? 0.35 : diff === 'normal' ? (hasDebuffer ? 0.65 : 0.2) : hasDebuffer ? 0.92 : 0.15;
-      if (battleRand() < triggerChance) {
+      const triggerChance = { easy: 0.35, normal: 0.65, hard: 0.92, master: 1 }[diff];
+      if (hasDebuffer && battleRand() < triggerChance) {
         const bestTarget = [...allies]
-          .filter((a) => !a.holyProtectedThisRound)
-          .sort((a, c) => coreScore(c) - coreScore(a))[0];
+          .filter((a) => !a.holyProtectedThisRound && !a.stealthed && a.id !== b.spellPlans.red.invisibility_spell?.targetId)
+          .sort((a, c) => {
+            const flagBoostA = diff === 'master' && a.templateKey === 'flagbearer' ? 28 : 0;
+            const flagBoostC = diff === 'master' && c.templateKey === 'flagbearer' ? 28 : 0;
+            return (coreScore(c) + flagBoostC) - (coreScore(a) + flagBoostA);
+          })[0];
         if (bestTarget) {
           b.spellPlans.red.holy_talisman = {
             spellKey: 'holy_talisman',
@@ -2922,8 +2988,9 @@
       }
     }
 
-    // 2) 隐形法术：己方 >= 2 单位时为高价值脆皮核心或关键输出上永久隐形
+    // 2) 隐形法术：己方 >= 2 单位时为高价值脆皮核心或关键输出上永久隐形（非大师沿用原概率分层）
     if (
+      diff !== 'master' &&
       redSpells.owned.includes('invisibility_spell') &&
       !redSpells.used.invisibility_spell &&
       allies.length >= 2
@@ -2938,7 +3005,7 @@
           return sc;
         };
         const pick = [...allies]
-          .filter((a) => !a.stealthed)
+          .filter((a) => !a.stealthed && a.id !== b.spellPlans.red.holy_talisman?.targetId)
           .sort((a, c) => stealthScore(c) - stealthScore(a))[0];
         if (pick) {
           b.spellPlans.red.invisibility_spell = {
@@ -3055,7 +3122,7 @@
     const b = state.battle;
     const alliesField = getAliveFieldUnits('red');
     const blueAllAlive = getAliveUnits('blue');
-    const blueHasBurst = hasUnspentEnemyBurst(enemies);
+    const blueHasBurst = hasUnspentEnemyBurst(enemies.flatMap(getComboMembers));
     const inStalemate = b.stagnantRounds >= 2;
     const blueAggroRate =
       b.aiMemory && b.aiMemory.bluePhase1Checks > 0
@@ -3138,7 +3205,7 @@
         const lastEnemy = legalEnemies[0];
         if (lastEnemy && getRemEffHp(lastEnemy) > 0) {
           const attackSkills = UNIT_TEMPLATES[u.templateKey].skills
-            .filter((sk) => sk.targetType === 'enemy_single' && sk.multiplier && canUseSkill(u, sk))
+            .filter((sk) => sk.targetType === 'enemy_single' && sk.multiplier && sk.id !== 'mini_lightning' && canUseSkill(u, sk))
             .sort((a, c) => a.multiplier - c.multiplier); // 能用普攻收就不交大招，普攻不够再交爆发
           const killerSkill = attackSkills.find((sk) => {
             const dmg = aiEstimateDamage(u, lastEnemy, sk.multiplier, sk.attackDodge ?? 1, plannedBlockBroken.has(lastEnemy.id));
@@ -3395,7 +3462,10 @@
           }
         }
 
-        const blockChance = isMaster ? (blueAggroRate >= 0.5 ? 0.55 : 0.35) : 0.35;
+        const isLowOrExposed = u.hp <= 18 || alliesField.every((a) => a.hp + a.shield >= u.hp + u.shield);
+        const blockChance = isMaster
+          ? (isLowOrExposed && blueAggroRate >= 0.4 ? 0.55 : isLowOrExposed ? 0.38 : 0.2)
+          : 0.35;
         if (
           canUseSkill(u, block) &&
           !u.blockActive &&
@@ -3498,7 +3568,7 @@
         const rallyAll = getSkillDef(u, 'rally_all');
         const rallySingle = getSkillDef(u, 'rally_single');
 
-        if (canUseSkill(u, cmd)) {
+        if (canUseSkill(u, cmd) && !(isMaster && b.phase === 1 && alliesField.length >= 3 && !blueHasBurst)) {
           const eligibleAllies = getCommandEligibleAllies(u).sort((a, c) => {
             const scoreA = a.atk * 4 + getAliveRiders(a).length * 14 + (['knight', 'ogre', 'swordsman'].includes(a.templateKey) ? 16 : 0);
             const scoreC = c.atk * 4 + getAliveRiders(c).length * 14 + (['knight', 'ogre', 'swordsman'].includes(c.templateKey) ? 16 : 0);
@@ -3559,7 +3629,367 @@
     });
   }
 
+  // 只在己方锁定前协调。常规行动和所有指挥子行动共用成员的攻速及限次。
+  function coordinateAiPlans(side, diff) {
+    const plans = state.battle.plans[side];
+    const advanced = diff === 'hard' || diff === 'master';
+    const master = diff === 'master';
+    const remaining = new Map();
+    const claimed = new Map();
+    const healed = new Map();
+    const blocked = new Set();
+    const controlled = new Set();
+    const bonusCount = new Map();
+    const ridersFirst = getActiveSettings().mountOrder === 'goblin_first';
+    const cards = getAliveFieldUnits(side);
+    const priority = u => plans[u.id]?.skillId === 'taunt' ? Infinity : getEffectiveSpd(u);
+    cards.sort((a,b) => priority(b) - priority(a) || a.orderIndex - b.orderIndex);
+    const members = u => ridersFirst ? [...getAliveRiders(u), u] : [u, ...getAliveRiders(u)];
+
+    function prepare(actor, plan, bonus) {
+      if (!plan || actor.confused || plan.skillId === 'confused_attack') return;
+      let skill = getSkillDef(actor, plan.skillId);
+      const legal = getLegalTargetsForSkill(actor, getSkillDef(actor, 'basic_attack'), []).map(getUnitById).filter(Boolean);
+      if (!legal.length) return;
+      const basic = () => {
+        skill = getSkillDef(actor, 'basic_attack');
+        plan.skillId = skill.id;
+        if (!legal.some(e => e.id === plan.targets[0])) plan.targets = [legal[0].id];
+      };
+      if (!skill || (bonus && skill.id === 'command')) basic();
+      const usage = getSkillUsageKey(skill);
+      const key = actor.id + ':' + usage;
+      if ((actor.usedSkillsThisRound[usage] || 0) + (claimed.get(key) || 0) >= getSkillLimit(skill)) basic();
+      if (skill.id === 'command') {
+        const target = getUnitById(plan.targets[0]);
+        const subs = new Map((plan.commandSubPlans || []).map(p => [p.memberId, p]));
+        plan.commandSubPlans = [];
+        if (target) {
+          for (const m of members(target)) {
+            const sub = subs.get(m.id);
+            const n = bonusCount.get(m.id) || 0;
+            if (!sub || m.ap < n + 2) continue;
+            bonusCount.set(m.id, n + 1);
+            prepare(m, sub, true);
+            plan.commandSubPlans.push(sub);
+          }
+        }
+        if (plan.commandSubPlans.length) return;
+        basic();
+      }
+      if (skill.healRatio) {
+        const ally = getUnitById(plan.targets[0]);
+        const need = ally ? ally.maxHp - ally.hp - (healed.get(ally.id) || 0) : 0;
+        if (need <= calcScaledDamage(actor.maxHp, skill.selfCostRatio)) basic();
+        else healed.set(ally.id, (healed.get(ally.id) || 0) + calcScaledDamage(actor.maxHp, skill.healRatio));
+      }
+      if (advanced && skill.id === 'chaos_magic' && legal.every(e =>
+        e.holyProtectedThisRound || e.confused || controlled.has(e.id))) basic();
+      // 大师在速度顺位重查斩杀。保留骑士追击连段，避免把延迟伤害算进本轮。
+      if (master && !bonus && skill.id !== 'command' && skill.id !== 'taunt' && !skill.healRatio &&
+          !['guard','rally_all','rally_single','chaos_magic'].includes(skill.id)) {
+        let finisher = null;
+        for (const e of legal) {
+          const health = remaining.get(e.id) ?? e.hp + e.shield;
+          if (health <= 0) continue;
+          for (const option of UNIT_TEMPLATES[actor.templateKey].skills) {
+            if (option.targetType !== 'enemy_single' || !option.multiplier || option.id === 'mini_lightning' ||
+                !canUseSkill(actor, option) || claimed.has(actor.id + ':' + getSkillUsageKey(option))) continue;
+            const mult = option.id === 'bloodthirst' && health < e.maxHp ? option.injuredMultiplier : option.multiplier;
+            const damage = aiEstimateDamage(actor, e, mult, option.attackDodge, blocked.has(e.id));
+            if (damage < health) continue;
+            const score = (option.id === 'pursuit' && legal.length > 1 ? 20 : 0) +
+              (hasUnspentEnemyBurst([e]) ? 15 : 0) + e.atk * e.ap - (damage - health);
+            if (!finisher || score > finisher.score) finisher = { score, option, e };
+          }
+        }
+        if (finisher) {
+          skill = finisher.option;
+          plan.skillId = skill.id;
+          plan.targets = [finisher.e.id];
+        }
+      }
+      const chosenKey = actor.id + ':' + getSkillUsageKey(skill);
+      if (skill.isSkill) claimed.set(chosenKey, (claimed.get(chosenKey) || 0) + 1);
+      if (skill.targetType !== 'enemy_single' || !skill.multiplier || skill.id === 'mini_lightning') return;
+      const hp = e => remaining.get(e.id) ?? (e.hp + e.shield);
+      const hit = e => aiEstimateDamage(actor, e, skill.id === 'bloodthirst' && hp(e) < e.maxHp ?
+        skill.injuredMultiplier : skill.multiplier, skill.attackDodge, blocked.has(e.id));
+      const score = e => {
+        const value = hp(e);
+        if (value <= 0) return -10000;
+        const dmg = hit(e);
+        if (skill.id === 'chaos_magic' && (e.holyProtectedThisRound || e.confused || controlled.has(e.id))) return -500;
+        const kill = dmg >= value;
+        const threat = [e, ...getAliveRiders(e)].reduce((sum,m) => sum +
+          (m.confused ? 0 : m.atk * m.ap + (hasUnspentEnemyBurst([m]) ? 9 : 0)), 0);
+        const damaged = e.hp < e.maxHp || remaining.has(e.id);
+        let sc = (e.id === plan.targets[0] ? 35 : 0) + (kill ? 120 : 0) - (dmg ? 0 : 80);
+        if (advanced && damaged) sc += 55; // 保持团队集火连续性，避免把伤害摊散到满血目标
+        if (master) {
+          const actsSoon = getEffectiveSpd(e) <= getEffectiveSpd(getHostCardUnit(actor) || actor);
+          if (kill && actsSoon && e.ap > 0) sc += 45; // 先手击杀直接截断敌方本轮待执行动作
+          if (kill && skill.id === 'pursuit' && legal.length > 1) sc += 32;
+          sc += threat * (skill.id === 'chaos_magic' ? 2.1 : 0.25);
+          sc += e.curses.length * 8 - (kill ? Math.min(12, Math.max(0, dmg - value) * 0.5) : 0);
+          if (controlled.has(e.id) && !kill) sc -= 18;
+        }
+        return sc;
+      };
+      const original = legal.find(e => e.id === plan.targets[0]) || legal[0];
+      const target = advanced || (diff === 'normal' && hp(original) <= 0)
+        ? [...legal].sort((a,b) => score(b) - score(a))[0] : original;
+      plan.targets = [target.id];
+      if (skill.id === 'chaos_magic') controlled.add(target.id);
+      if (actor.templateKey === 'mage_apprentice' && skill.isSkill) return;
+      remaining.set(target.id, hp(target) - hit(target));
+      blocked.add(target.id);
+    }
+    cards.forEach(card => members(card).forEach(m => prepare(m, plans[m.id], false)));
+  }
+
+  // 大师级 1-ply 联合规划优化器：严格仅基于公开场面状态，通过 2 轮坐标上升搜索最优合法 (技能, 目标) 组合
+  function optimizeMasterPlans(side) {
+    const b = state.battle;
+    if (!b) return;
+    const plans = b.plans[side];
+    const enemySide = side === 'red' ? 'blue' : 'red';
+    const cards = getAliveFieldUnits(side);
+    const enemies = getVisibleAliveFieldUnits(enemySide);
+    if (!cards.length || !enemies.length) return;
+    const ridersFirst = getActiveSettings().mountOrder === 'goblin_first';
+    const members = u => ridersFirst ? [...getAliveRiders(u), u] : [u, ...getAliveRiders(u)];
+    const allActors = cards.flatMap(members).filter(m => m.alive && m.ap > 0 && !m.confused);
+    const actorIds = new Set(allActors.map(m => m.id));
+    const enemyHasBurst = hasUnspentEnemyBurst(enemies.flatMap(c => [c, ...getAliveRiders(c)]));
+
+    const evaluateJoint = () => {
+      const remHp = new Map(enemies.map(e => [e.id, e.hp + e.shield]));
+      const blkSet = new Set();
+      const ctrlSet = new Set();
+      const tauntSet = new Set();
+      const usedCount = new Map();
+      const apUsed = new Map();
+      const shielded = new Map();
+      const healed = new Map();
+      let score = 0;
+
+      const sortedCards = [...cards].sort((a, c) => {
+        const pa = plans[a.id]?.skillId === 'taunt' ? Infinity : getEffectiveSpd(a);
+        const pc = plans[c.id]?.skillId === 'taunt' ? Infinity : getEffectiveSpd(c);
+        return pc - pa || a.orderIndex - c.orderIndex;
+      });
+
+      const evalOne = (actor, plan, isBonus) => {
+        if (!plan || actor.confused || plan.skillId === 'confused_attack') return;
+        const sk = getSkillDef(actor, plan.skillId);
+        if (!sk) return;
+        const usageKey = actor.id + ':' + getSkillUsageKey(sk);
+        const used = (actor.usedSkillsThisRound[getSkillUsageKey(sk)] || 0) + (usedCount.get(usageKey) || 0);
+        const spent = apUsed.get(actor.id) || 0;
+        if (used >= getSkillLimit(sk) || actor.ap - spent < (isBonus ? 1 : sk.apCost || 1)) {
+          score -= 400; // 非法资源冲突惩罚
+          return;
+        }
+        usedCount.set(usageKey, (usedCount.get(usageKey) || 0) + 1);
+        apUsed.set(actor.id, spent + (isBonus ? 1 : sk.apCost || 1));
+
+        if (sk.id === 'command') {
+          const targetCard = getUnitById(plan.targets?.[0]);
+          const subs = plan.commandSubPlans || [];
+          if (!targetCard || !subs.length) { score -= 50; return; }
+          score += 18;
+          subs.forEach(sp => {
+            const m = getUnitById(sp.memberId);
+            if (m && m.alive && actorIds.has(m.id)) evalOne(m, sp, true);
+          });
+          return;
+        }
+        if (sk.id === 'block') {
+          score += enemyHasBurst && !actor.blockActive ? (actor.hp <= 15 ? 40 : 16) : 4;
+          return;
+        }
+        if (sk.id === 'evade') {
+          score += enemyHasBurst && !actor.tempDodge && !actor.mountedOnId ? (actor.hp <= 14 ? 44 : 18) : 3;
+          return;
+        }
+        if (sk.id === 'wind_chaser') {
+          const slower = enemies.some(e => getEffectiveSpd(e) < getEffectiveSpd(getHostCardUnit(actor) || actor));
+          score += slower && actor.ap - spent >= 2 ? 22 : -15;
+          return;
+        }
+        if (sk.id === 'charge') {
+          score += actor.ap - spent === 1 && enemies.some(e => getEffectiveSpd(e) >= getEffectiveSpd(actor)) ? 20 : -5;
+          return;
+        }
+        if (sk.id === 'guard') {
+          const ally = getUnitById(plan.targets?.[0]);
+          if (ally) {
+            const gain = actor.atk * 2;
+            const prev = shielded.get(ally.id) || 0;
+            shielded.set(ally.id, prev + gain);
+            score += gain * (ally.hp / ally.maxHp < 0.7 ? 2.4 : 1.5);
+          }
+          return;
+        }
+        if (sk.id === 'rally_all') {
+          score += cards.length * 14;
+          return;
+        }
+        if (sk.id === 'rally_single') {
+          score += 24;
+          return;
+        }
+        if (sk.healRatio) {
+          const ally = getUnitById(plan.targets?.[0]);
+          if (ally && ally.id !== actor.id) {
+            const cost = calcScaledDamage(actor.maxHp, sk.selfCostRatio);
+            const rawHeal = calcScaledDamage(actor.maxHp, sk.healRatio);
+            const missing = Math.max(0, ally.maxHp - ally.hp - (healed.get(ally.id) || 0));
+            const effHeal = Math.min(rawHeal, missing);
+            healed.set(ally.id, (healed.get(ally.id) || 0) + effHeal);
+            score += effHeal * 2.2 - cost * 1.1;
+          }
+          return;
+        }
+        if (sk.id === 'mini_lightning') {
+          const e = getUnitById(plan.targets?.[0]);
+          const backlashRisk = actor.hp <= 22 || enemies.length <= 3 ? 0.35 : 0.72;
+          if (e && actor.hp >= 11 && (remHp.get(e.id) || 0) >= 14) {
+            score += actor.atk * 4 * 0.67 * backlashRisk * 1.9;
+          } else {
+            score -= 12;
+          }
+          return;
+        }
+
+        const targets = (plan.targets || []).map(getUnitById).filter(Boolean);
+        for (const e of targets) {
+          const curHp = remHp.get(e.id);
+          if (curHp === undefined || curHp <= 0) {
+            score -= 18; // 鞭尸浪费惩罚
+            continue;
+          }
+          const mult = sk.id === 'bloodthirst' && (e.hp < e.maxHp || curHp < e.hp + e.shield) ? sk.injuredMultiplier : (sk.multiplier || 1);
+          let dmg = aiEstimateDamage(actor, e, mult, sk.attackDodge ?? 1, blkSet.has(e.id));
+          if (actor.templateKey === 'mage_apprentice' && sk.isSkill) dmg *= 0.67;
+          const dealt = Math.min(curHp, dmg);
+          const newHp = curHp - dealt;
+          remHp.set(e.id, newHp);
+          if (e.blockActive) blkSet.add(e.id);
+          score += dealt * 2.4;
+          if (newHp <= 0) {
+            const eThreat = [e, ...getAliveRiders(e)].reduce((s, m) => s + (m.confused ? 0 : m.atk * m.ap), 0);
+            const actsAfter = getEffectiveSpd(e) <= getEffectiveSpd(getHostCardUnit(actor) || actor);
+            score += 65 + eThreat * (actsAfter ? 3.5 : 1.5);
+            if (sk.id === 'pursuit' && enemies.length >= 2) score += 38;
+          }
+          if (sk.id === 'taunt' && !e.holyProtectedThisRound && !tauntSet.has(e.id)) {
+            tauntSet.add(e.id);
+            const eDmg = [e, ...getAliveRiders(e)].reduce((s, m) => s + (m.confused ? 0 : m.atk * m.ap), 0);
+            score += 18 + eDmg * 1.4;
+          }
+          if (sk.id === 'chaos_magic' && !e.holyProtectedThisRound && !e.confused && !ctrlSet.has(e.id)) {
+            ctrlSet.add(e.id);
+            score += 38 + e.atk * e.ap * 2.2;
+          }
+          if (sk.id === 'curse_magic' && !e.holyProtectedThisRound) {
+            score += 14 + Math.min(4, enemies.length) * 3;
+          }
+          if (sk.id === 'magic_ball' && !e.holyProtectedThisRound) {
+            score += 10;
+          }
+        }
+      };
+
+      sortedCards.forEach(c => members(c).forEach(m => {
+        if (m.alive && plans[m.id]) evalOne(m, plans[m.id], false);
+      }));
+      return score;
+    };
+
+    const getCandidates = (actor) => {
+      const cands = [];
+      const host = getHostCardUnit(actor) || actor;
+      for (const sk of UNIT_TEMPLATES[actor.templateKey].skills) {
+        if (!canUseSkill(actor, sk)) continue;
+        if (sk.id === 'command') continue; // 保持指挥结构由前序协调器负责，仅微调常规与攻防技能
+        if (sk.targetType === 'self') {
+          cands.push({ unitId: actor.id, skillId: sk.id, targets: [actor.id] });
+        } else if (sk.targetType === 'enemy_multi_2') {
+          const ids = getLegalTargetsForSkill(actor, sk, []);
+          if (ids.length <= 2) {
+            if (ids.length) cands.push({ unitId: actor.id, skillId: sk.id, targets: ids });
+          } else {
+            const top = ids.map(getUnitById).filter(Boolean).sort((a, c) => c.atk * c.ap - a.atk * a.ap).slice(0, 3);
+            for (let i = 0; i < top.length; i++) {
+              for (let j = i + 1; j < top.length; j++) {
+                cands.push({ unitId: actor.id, skillId: sk.id, targets: [top[i].id, top[j].id] });
+              }
+            }
+          }
+        } else {
+          const ids = getLegalTargetsForSkill(actor, sk, []);
+          for (const tid of ids) {
+            if (sk.targetType === 'ally_other' && tid === host.id) continue;
+            cands.push({ unitId: actor.id, skillId: sk.id, targets: [tid] });
+          }
+        }
+      }
+      return cands;
+    };
+
+    let bestScore = evaluateJoint();
+    for (let pass = 0; pass < 2; pass++) {
+      let improved = false;
+      for (const actor of allActors) {
+        const curPlan = plans[actor.id];
+        if (!curPlan) continue;
+        if (curPlan.skillId === 'command' && Array.isArray(curPlan.commandSubPlans)) {
+          for (let si = 0; si < curPlan.commandSubPlans.length; si++) {
+            const sub = curPlan.commandSubPlans[si];
+            const member = getUnitById(sub.memberId);
+            if (!member || !member.alive || member.confused) continue;
+            const subCands = getCandidates(member).filter(c => c.skillId !== 'command');
+            let bestSub = sub;
+            for (const cand of subCands) {
+              curPlan.commandSubPlans[si] = { memberId: member.id, skillId: cand.skillId, targets: cand.targets };
+              const sc = evaluateJoint();
+              if (sc > bestScore + 0.01) {
+                bestScore = sc;
+                bestSub = curPlan.commandSubPlans[si];
+                improved = true;
+              }
+            }
+            curPlan.commandSubPlans[si] = bestSub;
+          }
+          continue;
+        }
+        const cands = getCandidates(actor);
+        let bestPlan = curPlan;
+        for (const cand of cands) {
+          plans[actor.id] = cand;
+          const sc = evaluateJoint();
+          if (sc > bestScore + 0.01) {
+            bestScore = sc;
+            bestPlan = cand;
+            improved = true;
+          }
+        }
+        plans[actor.id] = bestPlan;
+      }
+      if (!improved) break;
+    }
+  }
+
   function generateAiPlans() {
+    selectAiActions();
+    const diff = getActiveAiDifficulty();
+    coordinateAiPlans('red', diff);
+    if (diff === 'master') optimizeMasterPlans('red');
+  }
+
+  function selectAiActions() {
     const b = state.battle;
     const aiActors = getRequiredPlanActors('red');
     const visibleEnemies = getVisibleAliveFieldUnits('blue');
@@ -4243,6 +4673,13 @@
     const b = state.battle;
     const visualId = actor.mountedOnId ? actor.mountedOnId : actor.id;
 
+    // 揭晓后也要复核，覆盖手动指令、指挥先行以及多个旗手的情况。
+    if ((actor.usedSkillsThisRound[getSkillUsageKey(skill)] || 0) >= getSkillLimit(skill)) {
+      addLog(actor.name + ' 的「' + skill.name + '」次数已用完，改为对原目标普攻。', actor.side);
+      const target = getUnitById(plan.targets?.[0]);
+      plan = { ...plan, targets: target && target.side !== actor.side ? [target.id] : [] };
+      skill = getSkillDef(actor, 'basic_attack');
+    }
     // 魔法学徒被动「不靠谱的魔法」
     let skipApCost = false;
     let skillFizzled = false;
@@ -4459,7 +4896,7 @@
       spawnFloatText(targetCard.id, '🚩 指挥再动!', 'buff');
 
       for (const m of orderedMembers) {
-        if (!isBattleValid(token) || !m.alive) continue;
+        if (!isBattleValid(token) || !m.alive || !subByMember.has(m.id)) continue;
         if (m.ap < 1) {
           addLog(`💤 ${m.name} 当前攻速不足，未能响应「指挥」的额外行动。`, 'system');
           continue;
@@ -4477,8 +4914,8 @@
         let subSkill = sp ? getSkillDef(m, sp.skillId) : null;
         if (!subSkill || !canUseSkill(m, subSkill, { overrideMinAp: 1, forbidNestedCommand: true })) {
           subSkill = getSkillDef(m, 'basic_attack');
-          const legal = getLegalTargetsForSkill(m, subSkill, []);
-          sp = { memberId: m.id, skillId: 'basic_attack', targets: legal.length > 0 ? [legal[0]] : [] };
+          const oldTarget = getUnitById(sp?.targets?.[0]);
+          sp = { memberId: m.id, skillId: 'basic_attack', targets: oldTarget && oldTarget.side !== m.side ? [oldTarget.id] : [] };
         }
         if (!subSkill) continue;
 
@@ -5324,13 +5761,66 @@
 
     const statsEl = $('victoryStats');
     statsEl.innerHTML = '';
-    b.units.forEach((u) => {
+    const unitSummaries = b.units.map((u) => ({
+      id: u.id,
+      name: u.name,
+      shortName: u.shortName,
+      side: u.side,
+      avatar: u.avatar,
+      templateKey: u.templateKey,
+      alive: Boolean(u.alive),
+      dmgDealt: Math.round((u.stats.dmgDealt || 0) * 10) / 10,
+      dmgBlocked: Math.round((u.stats.dmgBlocked || 0) * 10) / 10,
+      kills: Number(u.stats.kills) || 0
+    }));
+    const sideStats = {
+      blue: { dmgDealt: 0, kills: 0, survivors: 0, totalUnits: 0 },
+      red: { dmgDealt: 0, kills: 0, survivors: 0, totalUnits: 0 }
+    };
+    unitSummaries.forEach((u) => {
+      if (u.side !== 'blue' && u.side !== 'red') return;
+      sideStats[u.side].dmgDealt = Math.round((sideStats[u.side].dmgDealt + u.dmgDealt) * 10) / 10;
+      sideStats[u.side].kills += u.kills;
+      sideStats[u.side].totalUnits += 1;
+      if (u.alive) sideStats[u.side].survivors += 1;
+    });
+    const sortedByMvp = [...unitSummaries].sort((a, z) => (z.dmgDealt + z.kills * 15) - (a.dmgDealt + a.kills * 15));
+    const mvpUnit = sortedByMvp[0] || null;
+    if (mvpUnit) {
+      const mvpRow = document.createElement('div');
+      mvpRow.className = 'victory-mvp-row';
+      mvpRow.innerHTML = `<strong>🏅 本场 MVP：${mvpUnit.avatar} ${mvpUnit.name}</strong>（输出 ${fmtNum(mvpUnit.dmgDealt)} · 击杀 ${mvpUnit.kills}）`;
+      statsEl.appendChild(mvpRow);
+    }
+    unitSummaries.forEach((u) => {
       const row = document.createElement('div');
-      row.innerHTML = `<strong>${u.name}</strong>：输出 ${fmtNum(u.stats.dmgDealt)} / 减伤 ${fmtNum(u.stats.dmgBlocked)} / 击杀 ${u.stats.kills}`;
+      row.innerHTML = `<strong>${u.name}</strong>：输出 ${fmtNum(u.dmgDealt)} / 减伤 ${fmtNum(u.dmgBlocked)} / 击杀 ${u.kills}`;
       statsEl.appendChild(row);
     });
 
+    const summary = {
+      mode: state.activeScenario?.campaignLevel ? 'campaign' : 'arena',
+      gameMode: state.mode,
+      campaignLevel: state.activeScenario?.campaignLevel || null,
+      campaignTitle: state.activeScenario?.title || null,
+      winner,
+      victoryReason: extraReason || (winner === 'draw' ? '双方全灭' : '全歼敌方阵容'),
+      rounds: b.round,
+      phase: b.phase,
+      totalActionsResolved: b.totalActionsResolved,
+      seed: Number(parseInt(b.seedLabel, 16)) || 0,
+      seedLabel: b.seedLabel,
+      difficulty: b.aiDifficulty || 'normal',
+      sideStats,
+      mvpUnit,
+      units: sortedByMvp
+    };
+    state.lastMatchSummary = summary;
+
     addLog(`🏁 战斗结束：${titleMap[winner]}`, 'system');
+    if (typeof window !== 'undefined' && window.DemoShell && typeof window.DemoShell.onArenaMatchFinished === 'function') {
+      window.DemoShell.onArenaMatchFinished(summary, state.activeScenario);
+    }
     openModalWithFocus($('victoryModal'), $('btnRematch'));
   }
 
@@ -6094,6 +6584,7 @@
     state.screen = 'draft';
     state.battle = null;
     state.pvpDraftStep = 'blue';
+    clearArenaScenario();
     $('blueUnits').innerHTML = '';
     $('redUnits').innerHTML = '';
     $('battleStage').classList.add('hidden');
@@ -6410,6 +6901,109 @@
     });
 
     document.addEventListener('keydown', handleGlobalKeydown);
+  }
+
+  function clearArenaScenario() {
+    if (state.savedMaxCostBeforeScenario !== null) {
+      state.settings.maxCost = state.savedMaxCostBeforeScenario;
+      state.savedMaxCostBeforeScenario = null;
+    }
+    state.activeScenario = null;
+    state.pendingSeedOverride = null;
+    const banner = $('arenaCampaignBanner');
+    if (banner) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+    }
+  }
+
+  function renderArenaCampaignBanner(cfg) {
+    const banner = $('arenaCampaignBanner');
+    if (!banner) return;
+    if (!cfg) {
+      banner.classList.add('hidden');
+      banner.innerHTML = '';
+      return;
+    }
+    banner.classList.remove('hidden');
+    banner.innerHTML = `
+      <div class="campaign-banner-info">
+        <strong>📖 ${cfg.title || '教学战役'}</strong>
+        <span>${cfg.objective || ''}</span>
+        ${cfg.hint ? `<small>💡 ${cfg.hint}</small>` : ''}
+      </div>
+      <div class="campaign-banner-actions">
+        <button type="button" class="btn btn-outline btn-xs" id="btnArenaCampaignRestart">↺ 重开本关</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="btnArenaCampaignTitle">🏠 返回主菜单</button>
+      </div>
+    `;
+    const restartBtn = $('btnArenaCampaignRestart');
+    if (restartBtn) {
+      restartBtn.onclick = () => {
+        void launchArenaScenario(cfg).catch(console.error);
+      };
+    }
+    const titleBtn = $('btnArenaCampaignTitle');
+    if (titleBtn) {
+      titleBtn.onclick = () => {
+        if (typeof window !== 'undefined' && window.DemoShell?.openTitleScreen) {
+          window.DemoShell.openTitleScreen();
+        }
+      };
+    }
+  }
+
+  async function launchArenaScenario(cfg = {}) {
+    if (!cfg || !Array.isArray(cfg.blueUnits) || !Array.isArray(cfg.redUnits)) return false;
+    state.mode = cfg.mode || 'pve';
+    state.aiDifficulty = cfg.difficulty || 'easy';
+    state.draft.blue = [...cfg.blueUnits];
+    state.draft.red = [...cfg.redUnits];
+    state.draftSpells.blue = [...(cfg.blueSpells || [])];
+    state.draftSpells.red = [...(cfg.redSpells || [])];
+    state.activeScenario = { ...cfg };
+    state.pendingSeedOverride = cfg.seed !== undefined && cfg.seed !== null ? cfg.seed : null;
+
+    const neededCost = Math.max(
+      state.draft.blue.reduce((s, k) => s + (UNIT_TEMPLATES[k]?.cost || 0), 0) +
+        state.draftSpells.blue.reduce((s, k) => s + (OFF_FIELD_SPELLS[k]?.cost || 0), 0),
+      state.draft.red.reduce((s, k) => s + (UNIT_TEMPLATES[k]?.cost || 0), 0) +
+        state.draftSpells.red.reduce((s, k) => s + (OFF_FIELD_SPELLS[k]?.cost || 0), 0)
+    );
+    if (neededCost > state.settings.maxCost) {
+      if (state.savedMaxCostBeforeScenario === null) {
+        state.savedMaxCostBeforeScenario = state.settings.maxCost;
+      }
+      state.settings.maxCost = neededCost;
+    }
+
+    document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
+    document.querySelectorAll('.diff-btn').forEach((b) => b.classList.toggle('active', b.dataset.diff === state.aiDifficulty));
+    renderArenaCampaignBanner(cfg);
+    renderDraft();
+    await startBattle();
+    return true;
+  }
+
+  function applyCustomDeckToArena(side, units = [], spells = []) {
+    const targetSide = side === 'red' ? 'red' : 'blue';
+    state.draft[targetSide] = units.filter((k) => Boolean(UNIT_TEMPLATES[k]));
+    state.draftSpells[targetSide] = spells.filter((sk) => Boolean(OFF_FIELD_SPELLS[sk]));
+    renderDraft();
+  }
+
+  if (typeof window !== 'undefined') {
+    window.ArenaController = {
+      launchScenario: launchArenaScenario,
+      applyCustomDeck: applyCustomDeckToArena,
+      getCurrentDraft: (side = 'blue') => ({
+        units: [...(state.draft[side === 'red' ? 'red' : 'blue'] || [])],
+        spells: [...(state.draftSpells[side === 'red' ? 'red' : 'blue'] || [])]
+      }),
+      clearScenario: clearArenaScenario,
+      getLastSummary: () => state.lastMatchSummary,
+      isFinished: () => Boolean(state.battle && state.battle.stage === 'finished')
+    };
   }
 
   bindEvents();

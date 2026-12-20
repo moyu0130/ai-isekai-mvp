@@ -4,10 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="AI 异世界：同步暗牌、移速先手与多轮攻速博弈的回合制战术对战原型。" />
+  <meta name="theme-color" content="#131826" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131826'/%3E%3Crect x='3' y='3' width='58' height='58' rx='12' fill='none' stroke='%23e2b857' stroke-width='3'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-size='34' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E" />
   <title>AI 异世界 · 同步暗牌战术对战</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="sandbox.css" />
+  <link rel="stylesheet" href="demo-shell.css" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -49,6 +52,7 @@
       </div>
 
       <div class="top-actions">
+        <button type="button" class="btn btn-outline btn-sm" id="btnOpenTitle" title="返回主菜单与教学战役入口">🏠 主菜单</button>
         <div class="mode-capsule-switch" role="group" aria-label="游戏版本切换">
           <button type="button" class="mode-capsule-btn active" id="btnSwitchSandbox">🗺️ 棋盘沙盘 V1.0</button>
           <button type="button" class="mode-capsule-btn" id="btnSwitchArena">⚔️ 经典竞技场</button>
@@ -186,6 +190,7 @@
 
         <!-- 2. 战斗舞台 -->
         <div class="battle-stage hidden" id="battleStage">
+          <div id="arenaCampaignBanner" class="campaign-banner hidden"></div>
           <!-- 顶部横幅提示 -->
           <div class="battle-banner" id="battleBanner" aria-live="polite">
             <span class="banner-icon" aria-hidden="true">✦</span>
@@ -390,8 +395,11 @@
         <p id="victorySummary"></p>
         <div class="victory-stats" id="victoryStats"></div>
         <div class="modal-actions">
+          <button type="button" class="btn btn-primary hidden" id="btnArenaNextCampaign">▶ 下一关</button>
           <button type="button" class="btn btn-outline" id="btnRematch">↺ 原阵容再来一局</button>
+          <button type="button" class="btn btn-ghost" id="btnArenaExportReport">📥 导出战报</button>
           <button type="button" class="btn btn-primary" id="btnBackToDraft">⚔ 返回选人界面</button>
+          <button type="button" class="btn btn-ghost" id="btnArenaBackTitle">🏠 主菜单</button>
         </div>
       </div>
     </div>
@@ -522,10 +530,21 @@
   <!-- 悬浮非阻塞新手引导卡片 -->
   <aside id="tutorialDock" class="tutorial-dock hidden" role="region" aria-label="新手引导"></aside>
 
+  <script src="core/templates.js"></script>
+  <script src="core/storage.js"></script>
+  <script src="core/campaign.js"></script>
   <script src="game.js"></script>
   <script src="sandbox-map.js"></script>
   <script src="sandbox-engine.js"></script>
   <script src="tutorial.js"></script>
   <script src="sandbox-ui.js"></script>
+  <script src="demo-shell.js"></script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

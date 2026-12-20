@@ -1,0 +1,26 @@
+{
+  "name": "AI 异世界 · 同步暗牌与三线沙盘",
+  "short_name": "AI异世界",
+  "description": "融合同步暗选战术博弈与 37 节点昼夜迷雾三线沙盘的回合制策略游戏。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1020",
+  "theme_color": "#131826",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%23131826'/%3E%3Crect x='10' y='10' width='172' height='172' rx='28' fill='none' stroke='%23e2b857' stroke-width='6'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-size='104' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23131826'/%3E%3Crect x='24' y='24' width='464' height='464' rx='76' fill='none' stroke='%23e2b857' stroke-width='16'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-size='280' fill='%23f7d780'%3E%E2%9A%94%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
